@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the reference parsers into out/ref (cached by source time): refs (simdjson 5.2.0's
 # amalgamation and yyjson 0.12.0, from deps/, with the flags Clever's C is built with) and
-# rsjson-bench (serde_json 1.0.150, sonic-rs 0.5.11, offline, target-cpu=native).
+# rsjson-bench (serde_json 1.0.150, sonic-rs 0.5.11, offline, target-cpu=native) and
+# rsjson-exact (the same with serde_json's float_roundtrip, for the differential tests).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CXXFLAGS=${CXXFLAGS:--O3 -mcpu=native}
@@ -16,4 +17,6 @@ fi
 if command -v cargo >/dev/null 2>&1; then
   RUSTFLAGS="-C target-cpu=native" CARGO_TARGET_DIR=out/rust cargo build --release --offline --quiet --manifest-path bench/rust/Cargo.toml
   cp out/rust/release/rsjson-bench out/ref/rsjson-bench
+  RUSTFLAGS="-C target-cpu=native" CARGO_TARGET_DIR=out/rust-exact cargo build --release --offline --quiet --features exact --manifest-path bench/rust/Cargo.toml
+  cp out/rust-exact/release/rsjson-bench out/ref/rsjson-exact
 fi

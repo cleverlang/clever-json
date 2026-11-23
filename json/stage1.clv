@@ -73,25 +73,51 @@ fun badEscapes(v: Vec<U8, 64>, esc: U64): U64 {
   esc & ~laneMask(Vec<U8, 64>.splat(0).lt(lo & hi))
 }
 
-// 1 unless each `\u` escape among `esc` (bit i at byte `base + i` of `inp`) is followed by
-// four hexadecimal digits.
-fun badHex(inp: &Bytes, v: Vec<U8, 64>, esc: U64, base: U64): U64 {
+// The surrogate state between `\u` escapes: NO_HIGH, or the position of the `u` that must
+// come next (a high surrogate's low half), or, for good, BAD_SURROGATE once a surrogate is
+// not half of a pair or BAD_ESCAPES once an escape is malformed.
+const NO_HIGH: U64 = 0xFFFF_FFFF_FFFF_FFFD
+const BAD_SURROGATE: U64 = 0xFFFF_FFFF_FFFF_FFFE
+const BAD_ESCAPES: U64 = 0xFFFF_FFFF_FFFF_FFFF
+
+// The `\u` escapes among `esc` (bit i at byte `base + i` of `inp`), in order: each must be
+// followed by four hexadecimal digits, and a surrogate must be half of a pair (RFC 8259 §7
+// allows lone ones; docs/DESIGN.md rejects them, as all four reference libraries do): a
+// high one (D800..DBFF) followed at once by an escaped low one (DC00..DFFF), whose `u` is 6
+// bytes after its own. `pending` is the state before the block; returns the state after.
+fun badHex(inp: &Bytes, v: Vec<U8, 64>, esc: U64, base: U64, pending: U64): U64 {
   var u = esc & laneMask(v.eq(Vec<U8, 64>.splat(117)))
-  var bad = 0u64
+  var st = pending
   for (j in 0u64 until ones(u)) {
-    val p = base + ctz(u)
-    if (p + 4 >= inp.len) { return 1 }
-    if ((HEX[inp[p + 1]] | HEX[inp[p + 2]] | HEX[inp[p + 3]] | HEX[inp[p + 4]]) >= 16) {
-      bad = 1
-    }
+    val p = base +% ctz(u)
     u = u & (u -% 1u64)
+    if (st >= BAD_SURROGATE) {
+      // stays
+    } else if (p >= inp.len || inp.len - p <= 4) {
+      st = BAD_ESCAPES
+    } else if ((HEX[inp[p + 1]] | HEX[inp[p + 2]] | HEX[inp[p + 3]] | HEX[inp[p + 4]]) >= 16) {
+      st = BAD_ESCAPES
+    } else {
+      val x = hex4(inp, p + 1)
+      val low = x >= 0xDC00 && x < 0xE000
+      if (st != NO_HIGH) {
+        // a high one came last: this must be its low half
+        st = if (st == p && low) { NO_HIGH } else { BAD_SURROGATE }
+      } else if (low) {
+        st = BAD_SURROGATE
+      } else if (x >= 0xD800 && x < 0xDC00) {
+        st = p +% 6
+      }
+    }
   }
-  bad
+  st
 }
 
 // Eight positions `base + i` of the set bits `i` of `s`, from `out[o]` on; returns `s`
 // without them. Past its last set bit the positions are `base + 64` (overwritten later).
 inline fun eight(out: &mut Slice<U32>, o: U64, s0: U64, base: U32): U64 {
+  // flatten's view has 256 entries and o <= 56 (never taken)
+  if (out.len < 256 || o > 248) { return 0 }
   var s = s0
   out[o] = base +% ctz(s).truncU32()
   s = s & (s -% 1u64)
@@ -123,17 +149,19 @@ inline fun flatten(out: &mut Slice<U32>, bits: U64, base: U32, cnt: U64) {
     val s2 = eight(out, 8, s1, base)
     if (cnt > 16) {
       var s = s2
-      for (g in 2u64 until (cnt + 7) / 8) { s = eight(out, 8 * g, s, base) }
+      for (g in 2u64 until (cnt +% 7) / 8) { s = eight(out, 8 * g, s, base) }
     }
   }
 }
 
 // Stage 1 on one block `v` (= a, b, c, d) at byte `base`: writes the starts of its tokens
-// to `idx` from `n` on. Returns (n, escape carry, inside carry, scalar carry, errors), where
-// errors is non-zero for a control character in a string or a bad escape.
-inline fun block(inp: &Bytes, idx: &mut Slice<U32>, v: Vec<U8, 64>, base: U64, n: U64,
-  escCarry: U64, prevInside: U64, scalarCarry: U64, errors: U64, checkEscapes: Bool)
-  : (U64, U64, U64, U64, U64) {
+// to `idx` from `n` on (`idx` is the caller's 256-entry view at `n`). Returns (count,
+// escape carry, inside carry, scalar carry, control characters in strings, bad escapes,
+// the surrogate state of `badHex`).
+inline fun block(inp: &Bytes, out: &mut Slice<U32>, v: Vec<U8, 64>, base: U64,
+  escCarry: U64, prevInside: U64, scalarCarry: U64, ctl0: U64, bad0: U64, high0: U64,
+  checkEscapes: Bool)
+  : (U64, U64, U64, U64, U64, U64, U64) {
     val (esc, quote, inside, ec, ic) = strings(v, escCarry, prevInside)
     val (op, ws) = classify(v)
     // a token starts at a structural character or at a scalar byte (anything else) that
@@ -142,39 +170,53 @@ inline fun block(inp: &Bytes, idx: &mut Slice<U32>, v: Vec<U8, 64>, base: U64, n
     val nonQuote = scalar & ~quote
     val follows = (nonQuote << 1) | scalarCarry
     val starts = (op | (scalar & ~follows)) & ~(inside ^ quote)
-    var err = errors | (laneMask(v.lt(Vec<U8, 64>.splat(32))) & inside)
-    if (checkEscapes && esc != 0) { err = err | badEscapes(v, esc) | badHex(inp, v, esc, base) }
+    val ctl = ctl0 | (laneMask(v.lt(Vec<U8, 64>.splat(32))) & inside)
+    var bad = bad0
+    var high = high0
+    if (checkEscapes && esc != 0) {
+      bad = bad | badEscapes(v, esc)
+      high = badHex(inp, v, esc, base, high)
+    }
     val cnt = ones(starts)
-    flatten(idx.sub(n, 256), starts, base.truncU32(), cnt)
-    (n + cnt, ec, ic, nonQuote >> 63, err)
+    flatten(out, starts, base.truncU32(), cnt)
+    (cnt, ec, ic, nonQuote >> 63, ctl, bad, high)
   }
 
 // Stage 1: the start of every token of `inp`, in order, in `idx`, then `inp.len`. Returns
-// the number of tokens, or NO_RESULT if the input is not UTF-8, has a control character or
-// a bad escape in a string, or ends inside a string.
+// the number of tokens, or an error (`err`): UTF8, CONTROL (in a string), ESCAPE (when
+// `checkEscapes`; the parse checks them as it copies), UNCLOSED. `idx` has at least
+// inp.len + 320 entries (the caller checks): a block has at most 64 starts, so `n` never
+// passes 64 k; the test before each block's 256-entry view restates that for the checks.
 inline fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
+  if (idx.len < 320) { return err(JE_CAPACITY) }
+  val room = idx.len - 256
   var n = 0u64
   var escCarry = 0u64
   var inside = 0u64
   var scalarCarry = 0u64
-  var errors = 0u64
+  var ctl = 0u64
+  var bad = 0u64
+  var high = NO_HIGH
   var previous = Vec<U8, 16>.splat(0)
   var incomplete = Vec<U8, 16>.splat(0)
   var utf8 = Vec<U8, 16>.splat(0)
   for (k in 0u64 until inp.len / 64) {
+    if (n > room) { return err(JE_CAPACITY) }
     val a = Vec<U8, 16>.loadLe(inp, 64 * k)
     val b = Vec<U8, 16>.loadLe(inp, 64 * k + 16)
     val cc = Vec<U8, 16>.loadLe(inp, 64 * k + 32)
     val d = Vec<U8, 16>.loadLe(inp, 64 * k + 48)
-    val (n1, e1, i1, s1, r1) =
-      block(inp, idx, concat(concat(a, b), concat(cc, d)), 64 * k, n, escCarry, inside,
-        scalarCarry, errors, checkEscapes)
+    val (c1, e1, i1, s1, t1, b1, h1) =
+      block(inp, idx.sub(n, 256), concat(concat(a, b), concat(cc, d)), 64 * k, escCarry,
+        inside, scalarCarry, ctl, bad, high, checkEscapes)
     val (p1, q1, u1) = utf8Block(a, b, cc, d, previous, incomplete, utf8)
-    n = n1
+    n = n + c1
     escCarry = e1
     inside = i1
     scalarCarry = s1
-    errors = r1
+    ctl = t1
+    bad = b1
+    high = h1
     previous = p1
     incomplete = q1
     utf8 = u1
@@ -186,23 +228,31 @@ inline fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
   if (count == 0) {
     utf8 = utf8 | incomplete
   } else {
+    if (n > room) { return err(JE_CAPACITY) }
     var tail: Array<U8, 64> = [32u8; 64]
     tail.sub(0, count).copyFrom(inp.sub(off, count))
     val a = Vec<U8, 16>.loadLe(tail, 0)
     val b = Vec<U8, 16>.loadLe(tail, 16)
     val cc = Vec<U8, 16>.loadLe(tail, 32)
     val d = Vec<U8, 16>.loadLe(tail, 48)
-    val (n1, e1, i1, s1, r1) =
-      block(inp, idx, concat(concat(a, b), concat(cc, d)), off, n, escCarry, inside,
-        scalarCarry, errors, checkEscapes)
+    val (c1, e1, i1, s1, t1, b1, h1) =
+      block(inp, idx.sub(n, 256), concat(concat(a, b), concat(cc, d)), off, escCarry, inside,
+        scalarCarry, ctl, bad, high, checkEscapes)
     val (p1, q1, u1) = utf8Block(a, b, cc, d, previous, incomplete, utf8)
-    n = n1
+    n = n + c1
     inside = i1
-    errors = r1
+    ctl = t1
+    bad = b1
+    high = h1
     utf8 = u1
   }
+  if (n >= idx.len) { return err(JE_CAPACITY) }
   idx[n] = inp.len.truncU32()
-  if (errors != 0 || inside != 0 || anyNonZero(utf8)) { return NO_RESULT }
+  if (anyNonZero(utf8)) { return err(JE_UTF8) }
+  if (ctl != 0) { return err(JE_CONTROL) }
+  if (bad != 0 || high == BAD_ESCAPES) { return err(JE_ESCAPE) }
+  if (high != NO_HIGH) { return err(JE_SURROGATE) }
+  if (inside != 0) { return err(JE_UNCLOSED) }
   n
 }
 

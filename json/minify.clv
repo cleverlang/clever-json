@@ -76,6 +76,8 @@ const THIN: Array<U64, 256> = [
 // eight lanes (the upper lanes look up byte 0 or 8 and are not stored), so each store is
 // of a vector's low half and nothing moves between lanes.
 inline fun pack16(out: &mut Bytes, o0: U64, o1: U64, v: Vec<U8, 16>, keep: U64) {
+  // pack64's view has 264 bytes and the offsets are at most 255 (never taken)
+  if (out.len < 264 || o0 > 256 || o1 > 256) { return }
   val lo = lookup16(v, Vec<U8, 16>.from(Vec<U64, 2>(THIN[keep & 255], 0u64)))
   val hi = lookup16(v,
     Vec<U8, 16>.from(Vec<U64, 2>(THIN[(keep >> 8) & 255], 0u64)) +% Vec<U8, 16>.splat(8))
@@ -91,6 +93,7 @@ inline fun pack16(out: &mut Bytes, o0: U64, o1: U64, v: Vec<U8, 16>, keep: U64) 
 // in range by the offsets' bound (at most 255) and no check is left.
 inline fun pack64(out: &mut Bytes, a: Vec<U8, 16>, b: Vec<U8, 16>, c: Vec<U8, 16>,
   d: Vec<U8, 16>, keep: U64): U64 {
+  if (out.len < 264) { return 0 }
   // nothing to drop (a minified stretch): the block as it is
   if (keep == NO_RESULT) {
     a.storeLe(out, 0)
@@ -110,12 +113,12 @@ inline fun pack64(out: &mut Bytes, a: Vec<U8, 16>, b: Vec<U8, 16>, c: Vec<U8, 16
 
 // `inp` without the whitespace outside strings, written to `out` (at least inp.len + 320
 // bytes; the bytes after the result are unspecified). Returns the result's length, or
-// NO_RESULT if the input ends inside a string. Like simdjson's minify, it does not
+// UNCLOSED if the input ends inside a string (CAPACITY if `out` is short). Like simdjson's minify, it does not
 // otherwise validate. Strings are found as stage 1 finds them on any input: a backslash
 // that is not itself escaped escapes the next byte, inside a string or not, and the quotes
 // that are not escaped open and close strings in turn.
 fun minify(inp: &Bytes, out: &mut Bytes): U64 {
-  if (out.len < 320 || out.len - 320 < inp.len) { return NO_RESULT }
+  if (out.len < 320 || out.len - 320 < inp.len) { return err(JE_CAPACITY) }
   val room = out.len - 264
   var o = 0u64
   var escCarry = 0u64
@@ -129,7 +132,7 @@ fun minify(inp: &Bytes, out: &mut Bytes): U64 {
     val (esc, quote, ins, ec, ic) = strings(v, escCarry, inside)
     // one comparison against a bound computed once (out.len >= 320 here), after which the
     // view's own check is proven
-    if (o > room) { return NO_RESULT }
+    if (o > room) { return err(JE_CAPACITY) }
     o = o + pack64(out.sub(o, 264), a, b, c, d, ~(spaces(v) & ~ins))
     escCarry = ec
     inside = ic
@@ -137,6 +140,7 @@ fun minify(inp: &Bytes, out: &mut Bytes): U64 {
   val off = (inp.len / 64) * 64
   val count = inp.len - off
   if (count != 0) {
+    if (o > room) { return err(JE_CAPACITY) }
     var tail: Array<U8, 64> = [32u8; 64]
     tail.sub(0, count).copyFrom(inp.sub(off, count))
     val a = Vec<U8, 16>.loadLe(tail, 0)
@@ -150,6 +154,6 @@ fun minify(inp: &Bytes, out: &mut Bytes): U64 {
     o = o + pack64(out.sub(o, 264), a, b, c, d, ~(spaces(v) & ~ins) & real)
     inside = ic
   }
-  if (inside != 0) { return NO_RESULT }
+  if (inside != 0) { return err(JE_UNCLOSED) }
   o
 }

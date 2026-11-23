@@ -2,7 +2,7 @@ package json
 
 // ---- parse: the tape --------------------------------------------------------------------
 
-// The tape (bench/json/README.md) is a sequence of U64 words, the type in the top byte:
+// The tape (simdjson's design) is a sequence of U64 words, the type in the top byte:
 //   'r' root        first word: the index of the last word; last word: 0
 //   '{' '['         (count << 32) | the index after the matching close; count is the
 //                   number of members or elements, at most 0xFFFFFF
@@ -12,17 +12,16 @@ package json
 //   'l' / 'u'       an integer; the next word is its value as I64 (two's complement) / as a
 //                   U64 above the I64 range
 //   'd'             any other number: the next word is the bits of the nearest double
-//   'R'             a number whose double is not computed (more than 19 significant
-//                   digits, more than 100000 fraction digits, or beyond the doubles): the
-//                   byte offset of its text in the input; the next word is its length
+//                   (correctly rounded, however many digits; exact.clv)
 //   't' 'f' 'n'     true, false, null
 
 inline fun word(kind: U8, payload: U64): U64 = (kind.toU64() << 56) | payload
 
 // The four hexadecimal digits at `p` (validated by stage 1).
 inline fun hex4(buf: &Bytes, p: U64): U64 =
+  if (p >= buf.len || buf.len - p < 4) { 0x10000u64 } else {
   (HEX[buf[p]].toU64() << 12) | (HEX[buf[p + 1]].toU64() << 8) | (HEX[buf[p + 2]].toU64() << 4)
-  | HEX[buf[p + 3]].toU64()
+  | HEX[buf[p + 3]].toU64() }
 
 // The byte an escape `\c` stands for, for c one of " \ / b f n r t; 0 for any other c.
 const ESC: Array<U8, 256> = [
@@ -44,9 +43,11 @@ const ESC: Array<U8, 256> = [
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
 
-// Writes code point `cp` (below 0x110000; a lone surrogate as its three-byte form) as
-// UTF-8 at `d`; returns the number of bytes.
-fun putUtf8(strs: &mut Bytes, d: U64, cp: U64): U64 {
+// Writes code point `cp` (below 0x110000, not a surrogate) as UTF-8 at `d`; returns the
+// number of bytes.
+inline fun putUtf8(strs: &mut Bytes, d: U64, cp: U64): U64 {
+  // the callers' room test leaves 64 bytes (never taken)
+  if (d >= strs.len || strs.len - d < 4) { return 0 }
   if (cp < 0x80) {
     strs[d] = cp.truncU8()
     return 1
@@ -69,17 +70,26 @@ fun putUtf8(strs: &mut Bytes, d: U64, cp: U64): U64 {
   4
 }
 
-// Copies the string whose opening quote is at `p` to `strs` at `o`, unescaped, as its
-// length, its bytes and a 0. Returns the offset after it, or NO_RESULT for a bad escape
-// (the parse checks escapes here, not in stage 1). 32 bytes at a time: each block is
-// stored whole and the output advances to its first quote or backslash, so `buf` needs
-// 32 bytes of padding after the document and `strs` 32 bytes of room.
+// Copies the string whose opening quote is at `p` of the document buf[0 .. len) to `strs`
+// at `o`, unescaped, as its length (U32 LE), its bytes and a 0. Returns the offset after
+// it, or an error: ESCAPE (the parse checks the escapes here, not in stage 1), SURROGATE
+// (a `\u` surrogate that is not half of a pair, docs/DESIGN.md), CAPACITY. 32 bytes at a
+// time: each block is stored whole and the output advances to its first quote or
+// backslash, so `buf` needs 64 bytes of padding after the document (the caller checks) and
+// `strs` 64 bytes of room past the last string. The output never outruns the input (an
+// escape is never shorter than what it stands for), so with strs at 2 len + 64 bytes the
+// room test before each block never fails; it is what makes every store's check go.
 inline fun copyString(buf: &Bytes, len: U64, p: U64, strs: &mut Bytes, o: U64): U64 {
+  if (buf.len < 64 || buf.len - 64 < len || p >= len || strs.len < 64 || o > strs.len - 64) {
+    return err(JE_CAPACITY)
+  }
+  val room = strs.len - 64
   var src = p + 1
   var dst = o + 4
   // each step moves `src` by at least 2 or returns, so len - p steps suffice
   for (step in 0u64 until len - p) {
     if (src >= len) { break }
+    if (dst > room) { return err(JE_CAPACITY) }
     val v = Vec<U8, 32>.loadLe(buf, src)
     v.storeLe(strs, dst)
     val m = laneMask(v.eq(Vec<U8, 32>.splat(QUOTE)) | v.eq(Vec<U8, 32>.splat(BACKSLASH)))
@@ -87,39 +97,40 @@ inline fun copyString(buf: &Bytes, len: U64, p: U64, strs: &mut Bytes, o: U64): 
       src = src + 32
       dst = dst + 32
     } else {
-      val j = ctz(m)
+      val j = ctz(m) & 31
       dst = dst + j
-      if (buf[src + j] == QUOTE) {
-        strs.storeLe32(o, (dst - o - 4).truncU32())
+      val e = src + j
+      if (buf[e] == QUOTE) {
+        // dst >= o + 4: only added to
+        strs.storeLe32(o, (dst -% o -% 4).truncU32())
         strs[dst] = 0
         return dst + 1
       }
-      val e = src + j
       val c = buf[e + 1]
       if (c != 117) {
-        // the parse checks the escapes here rather than in stage 1
         val x = ESC[c]
-        if (x == 0) { return NO_RESULT }
+        if (x == 0) { return err(JE_ESCAPE) }
         strs[dst] = x
         dst = dst + 1
         src = e + 2
       } else {
         if ((HEX[buf[e + 2]] | HEX[buf[e + 3]] | HEX[buf[e + 4]] | HEX[buf[e + 5]]) >= 16) {
-          return NO_RESULT
+          return err(JE_ESCAPE)
         }
         val u = hex4(buf, e + 2)
-        // a high surrogate followed by an escaped low one is one code point
-        if (u >= 0xD800 && u < 0xDC00 && e + 11 < len && buf[e + 6] == BACKSLASH
-            && buf[e + 7] == 117) {
-          val w = hex4(buf, e + 8)
-          val wOk = (HEX[buf[e + 8]] | HEX[buf[e + 9]] | HEX[buf[e + 10]] | HEX[buf[e + 11]]) < 16
-          if (wOk && w >= 0xDC00 && w < 0xE000) {
-            dst = dst + putUtf8(strs, dst, 0x10000 + ((u - 0xD800) << 10) + (w - 0xDC00))
-            src = e + 12
-          } else {
-            dst = dst + putUtf8(strs, dst, u)
-            src = e + 6
+        if (u >= 0xDC00 && u < 0xE000) { return err(JE_SURROGATE) }
+        if (u >= 0xD800 && u < 0xDC00) {
+          // a high surrogate: an escaped low one must follow, inside the document
+          if (e + 11 >= len || buf[e + 6] != BACKSLASH || buf[e + 7] != 117) {
+            return err(JE_SURROGATE)
           }
+          if ((HEX[buf[e + 8]] | HEX[buf[e + 9]] | HEX[buf[e + 10]] | HEX[buf[e + 11]]) >= 16) {
+            return err(JE_ESCAPE)
+          }
+          val w = hex4(buf, e + 8)
+          if (w < 0xDC00 || w >= 0xE000) { return err(JE_SURROGATE) }
+          dst = dst + putUtf8(strs, dst, 0x10000 + ((u - 0xD800) << 10) + (w - 0xDC00))
+          src = e + 12
         } else {
           dst = dst + putUtf8(strs, dst, u)
           src = e + 6
@@ -128,14 +139,5 @@ inline fun copyString(buf: &Bytes, len: U64, p: U64, strs: &mut Bytes, o: U64): 
     }
   }
   // not reached: stage 1 found the closing quote
-  dst
-}
-
-// The value of the 8 digits `x` (little-endian, the first digit in the low byte): pairs,
-// then quadruples, then the eight, each step one multiply.
-inline fun eightDigits(x: U64): U64 {
-  val d = x -% 0x3030_3030_3030_3030u64
-  val pairs = (d *% 10u64 +% (d >> 8)) & 0x00FF_00FF_00FF_00FFu64
-  val quads = (pairs *% 100u64 +% (pairs >> 16)) & 0x0000_FFFF_0000_FFFFu64
-  (quads *% 10000u64 +% (quads >> 32)) & 0xFFFF_FFFFu64
+  err(JE_UNCLOSED)
 }

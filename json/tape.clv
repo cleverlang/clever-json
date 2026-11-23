@@ -1,13 +1,21 @@
 package json
 
+// Stage 2 with a tape (strings.clv has the format): the grammar of `walk`. Returns the
+// number of tape words, or an error. `inp` is the document and `buf` the same with its 64
+// bytes of padding. Each step reads one value (with its key, in an object) and then every
+// close and the comma after it. Per open scope the stack holds, at 2d (`d2` is twice the
+// depth), the open byte << 32 | its tape index, and at 2d + 1 its count of members or
+// elements; the stack indices are taken modulo 2048, which changes nothing (d2 < 2048 by
+// the depth check) and lets every stack access go without a check. The big integers of the
+// exact number path use stack[2048 .. 2048 + 2 BIG).
 fun stage2Tape(inp: &Bytes, buf: &Bytes, idx: &Slice<U32>, n: U64,
-  tape: &mut Slice<U64>, strs: &mut Bytes, stack: &mut Slice<U64>): U64
-  requires buf.len >= inp.len + 64
-  requires n < idx.len
-  requires stack.len >= 2 * MAX_DEPTH
-{
-  if (n == 0) { return 0 }
+  tape: &mut Slice<U64>, strs: &mut Bytes, stack: &mut Slice<U64>): U64 {
+  if (n == 0) { return err(JE_SYNTAX) }
   val len = inp.len
+  if (n >= idx.len || n >= MAX_LEN || len >= MAX_LEN || buf.len < len + 64
+      || stack.len < STACK_SIZE || tape.len < 4) {
+    return err(JE_CAPACITY)
+  }
   var d2 = 0u64
   var i = 0u64
   var t = 1u64
@@ -15,32 +23,36 @@ fun stage2Tape(inp: &Bytes, buf: &Bytes, idx: &Slice<U32>, n: U64,
   var key = false
   for (step in 0u64 until n + 1) {
     // room for this value's words (at most two, and one for an open)
-    if (t > tape.len || tape.len - t < 4) { return 0 }
+    if (t > tape.len - 4 || i > n) { return err(JE_CAPACITY) }
     if (key) {
-      if (i + 1 >= n) { return 0 }
+      if (i + 1 >= n) { return err(JE_SYNTAX) }
       val q = idx[i].toU64()
-      if (inp[q] != QUOTE || inp[idx[i + 1].toU64()] != 58) { return 0 }
+      if (byteAt(inp, q) != QUOTE || byteAt(inp, idx[i + 1].toU64()) != 58) { return err(JE_SYNTAX) }
       tape[t] = word(QUOTE, so)
       so = copyString(buf, len, q, strs, so)
-      if (so == NO_RESULT) { return 0 }
+      if (isError(so)) { return so }
       t = t + 1
       i = i + 2
     }
-    if (i >= n) { return 0 }
+    // the key took one word of the four: two are left for the value (restated for the
+    // checks, which lose the room test across copyString's loop)
+    if (t > tape.len - 3) { return err(JE_CAPACITY) }
+    if (i >= n) { return err(JE_SYNTAX) }
     if (d2 > 0) {
       val ci = (d2 -% 1) & 2047
       stack[ci] = stack[ci] +% 1
     }
     val p = idx[i].toU64()
-    val c = inp[p]
+    val c = byteAt(inp, p)
     i = i + 1
     var scalar = true
     if (c == 123 || c == 91) {
-      if (d2 >= 2 * MAX_DEPTH) { return 0 }
-      if (i < n && inp[idx[i].toU64()] == c + 2) {
+      if (d2 >= 2 * MAX_DEPTH) { return err(JE_DEPTH) }
+      val close = if (c == 123) { 125u8 } else { 93u8 }
+      if (i < n && byteAt(inp, idx[i].toU64()) == close) {
         i = i + 1
         tape[t] = word(c, t + 2)
-        tape[t + 1] = word(c + 2, t)
+        tape[t + 1] = word(close, t)
         t = t + 2
       } else {
         stack[d2 & 2047] = (c.toU64() << 32) | t
@@ -53,64 +65,66 @@ fun stage2Tape(inp: &Bytes, buf: &Bytes, idx: &Slice<U32>, n: U64,
     } else if (c == QUOTE) {
       tape[t] = word(QUOTE, so)
       so = copyString(buf, len, p, strs, so)
-      if (so == NO_RESULT) { return 0 }
+      if (isError(so)) { return so }
       t = t + 1
     } else if (c == 116 || c == 102 || c == 110) {
-      if (!literal(inp, p, c)) { return 0 }
+      if (!literal(inp, p, c)) { return err(JE_LITERAL) }
       tape[t] = word(c, 0)
       t = t + 1
-    } else {
+    } else if ((c == 45 || isDigit(c)) && p < len) {
       val (fe, f0, f1) = fastNumber(inp, buf, p)
-      if (fe == NO_RESULT) { return 0 }
-      if (fe != 0) {
+      if (fe == NUM_BAD) { return err(JE_NUMBER) }
+      if (fe == NUM_RANGE) { return err(JE_NUMBER_RANGE) }
+      if (fe != NUM_SLOW) {
         tape[t] = f0
         tape[t + 1] = f1
       } else {
         val (e, intEnd, fracEnd) = paddedNumberEnd(inp, buf, p)
-        if (e == NO_RESULT) { return 0 }
-        val (w0, w1) = numberWords(buf, p, e, intEnd, fracEnd)
+        if (e == NO_RESULT) { return err(JE_NUMBER) }
+        val (w0, w1, ok) = numberWords(buf, p, e, intEnd, fracEnd, stack.sub(2 * MAX_DEPTH, 2 * BIG))
+        if (!ok) { return err(JE_NUMBER_RANGE) }
         tape[t] = w0
         tape[t + 1] = w1
       }
       t = t + 2
+    } else {
+      return err(JE_SYNTAX)
     }
     if (scalar) {
       // after a value: the closes, then a comma (or the end)
       var more = true
       for (q in 0u64 until MAX_DEPTH + 1) {
         if (!more) { break }
-        if (d2 == 0) {
-          if (i != n || t >= tape.len) { return 0 }
+        if (t >= tape.len) { return err(JE_CAPACITY) }
+        if (d2 < 2) {
+          if (i != n) { return err(JE_SYNTAX) }
           tape[0] = word(114, t)
           tape[t] = word(114, 0)
           return t + 1
         }
-        if (i >= n || t >= tape.len) { return 0 }
-        val cc = inp[idx[i].toU64()]
+        if (i >= n) { return err(JE_SYNTAX) }
+        val cc = byteAt(inp, idx[i].toU64())
         i = i + 1
         val top = stack[(d2 -% 2) & 2047]
         val k = (top >> 32).truncU8()
+        val kclose = if (k == 123) { 125u8 } else { 93u8 }
         if (cc == 44) {
           key = k == 123
           more = false
-        } else if (cc == k + 2) {
+        } else if (cc == kclose) {
           d2 = d2 - 2
           val o = top & 0xFFFF_FFFFu64
           val cnt0 = stack[(d2 + 1) & 2047]
           val cnt = if (cnt0 > 0xFF_FFFF) { 0xFF_FFFFu64 } else { cnt0 }
+          if (o >= tape.len) { return err(JE_CAPACITY) }
           tape[o] = word(k, (cnt << 32) | (t + 1))
           tape[t] = word(cc, o)
           t = t + 1
         } else {
-          return 0
+          return err(JE_SYNTAX)
         }
       }
     }
   }
-  0
+  err(JE_SYNTAX)
 }
-
-// Parses the JSON text `buf[0 .. len)`; `buf` holds at least 64 more bytes (any values),
-// like simdjson's padded input. `idx` needs len + 320 entries, `tape` 2 len + 4 words,
-// `strs` 2 len + 64 bytes and `stack` 2048 entries; `len` is below 2 GiB - 64. Returns the number of tape words, or 0 if the text is not JSON
-// (or a buffer is too small).

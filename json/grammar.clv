@@ -6,9 +6,28 @@ package json
 
 const MAX_DEPTH: U64 = 1024
 
-// The byte where token `i` starts, or 0 after the last token.
+// The `stack` buffer: two words per open array or object (the parse; the validator uses
+// one), then the 2 BIG words of exact.clv's big integers.
+const STACK_SIZE: U64 = 2 * MAX_DEPTH + 2 * BIG
+
+// Can the valid number buf[p .. e) be beyond the doubles? False unless its integer part has
+// more than 209 digits or its exponent is positive with 3 digits or more (below 10^308
+// either way otherwise); then `exactDouble` decides.
+fun mayOverflow(buf: &Bytes, p: U64, e: U64, intEnd: U64, fracEnd: U64): Bool {
+  if (p >= e || e > buf.len || intEnd > fracEnd || fracEnd > e) { return false }
+  val start = if (buf[p] == 45) { p + 1 } else { p }
+  val intDigits = if (intEnd > start) { intEnd - start } else { 0u64 }
+  if (intDigits > 209) { return true }
+  if (fracEnd >= e || fracEnd + 1 >= e) { return false }
+  val s = buf[fracEnd + 1]
+  if (s == 45) { return false }
+  val xDigits = e - fracEnd - 1 - (if (s == 43) { 1u64 } else { 0u64 })
+  xDigits >= 3
+}
+
+// The byte where token `i` starts, or 0 after the last token (or past either buffer).
 inline fun tok(inp: &Bytes, idx: &Slice<U32>, n: U64, i: U64): U8 =
-  if (i < n) { inp[idx[i].toU64()] } else { 0u8 }
+  if (i < n && i < idx.len) { byteAt(inp, idx[i].toU64()) } else { 0u8 }
 
 // How many of the 8 bytes of `x` (little-endian, the first in the low byte) are digits
 // before the first that is not. A byte b is not a digit when b - 0x30 borrows or b + 0x46
@@ -19,16 +38,21 @@ inline fun leadingDigits(x: U64): U64 {
   ctz(notDigit & 0x8080_8080_8080_8080u64) / 8
 }
 
-// The end of the run of digits at `p`.
+// The end of the run of digits at `p` (at most the length).
 fun digitsEnd(inp: &Bytes, p0: U64): U64 {
   val len = inp.len
+  if (p0 >= len) { return len }
   var p = p0
-  while (p <= len && len - p >= 8) decreases (len - p) {
-    val k = leadingDigits(inp.loadLe64(p))
-    p = p + k
-    if (k < 8) { return p }
+  for (k in 0u64 until len / 8) {
+    if (p > len || len - p < 8) { break }
+    val c = leadingDigits(inp.loadLe64(p))
+    if (c < 8) { return p + c }
+    p = p + 8
   }
-  while (p < len && isDigit(inp[p])) decreases (len - p) { p = p + 1 }
+  for (k in 0u64 until 8) {
+    if (p >= len || !isDigit(inp[p])) { break }
+    p = p + 1
+  }
   p
 }
 
@@ -38,6 +62,7 @@ fun digitsEnd(inp: &Bytes, p0: U64): U64 {
 // there is no such number. It is an integer when the first two are equal.
 fun numberEnd(inp: &Bytes, p0: U64): (U64, U64, U64) {
   val len = inp.len
+  if (p0 >= len) { return (NO_RESULT, 0, 0) }
   var p = p0
   if (inp[p] == 45) { p = p + 1 }
   if (p >= len) { return (NO_RESULT, 0, 0) }
@@ -68,10 +93,9 @@ fun numberEnd(inp: &Bytes, p0: U64): (U64, U64, U64) {
 // The end of the run of digits at `p` of the document inp = buf[0 .. len) for the parse,
 // whose `buf` has 64 bytes of padding: 8 bytes at a time with no end test inside a run (a
 // digit read from the padding is cut off at `len`).
-inline fun paddedDigitsEnd(buf: &Bytes, len: U64, p0: U64): U64
-  requires p0 <= len
-  requires buf.len >= len + 64
-{
+inline fun paddedDigitsEnd(buf: &Bytes, len: U64, p0: U64): U64 {
+  // what the callers know, restated so that the body is total on its own (never taken)
+  if (p0 > len || buf.len < 64 || buf.len - 64 < len) { return len }
   var p = p0
   for (k in 0u64 until len / 8 + 1) {
     if (p > len) { break }
@@ -83,10 +107,8 @@ inline fun paddedDigitsEnd(buf: &Bytes, len: U64, p0: U64): U64
 }
 
 // `numberEnd` for the parse (`paddedDigitsEnd` for the runs of digits).
-inline fun paddedNumberEnd(inp: &Bytes, buf: &Bytes, p0: U64): (U64, U64, U64)
-  requires buf.len >= inp.len + 64
-  requires p0 < inp.len
-{
+inline fun paddedNumberEnd(inp: &Bytes, buf: &Bytes, p0: U64): (U64, U64, U64) {
+  if (p0 >= inp.len || buf.len < 64 || buf.len - 64 < inp.len) { return (NO_RESULT, 0, 0) }
   val len = inp.len
   var p = p0
   if (inp[p] == 45) { p = p + 1 }
@@ -119,14 +141,14 @@ inline fun paddedNumberEnd(inp: &Bytes, buf: &Bytes, p0: U64): (U64, U64, U64)
 // a structural character or the end?
 fun literal(inp: &Bytes, p: U64, c: U8): Bool {
   val len = inp.len
-  val k = if (c == 102) { 5u64 } else { 4u64 }
-  if (len - p < k) { return false }
+  if (p >= len || len - p < 4) { return false }
   val w = inp.loadLe32(p)
-  var ok = false
-  if (c == 102) { ok = w == 0x736c_6166u32 && inp[p + 4] == 101 }
-  if (c == 116) { ok = w == 0x6575_7274u32 }
-  if (c == 110) { ok = w == 0x6c6c_756eu32 }
-  ok && (len - p == k || TERM[inp[p + k]] == 1)
+  if (c == 102) {
+    if (len - p < 5 || w != 0x736c_6166u32 || inp[p + 4] != 101) { return false }
+    return len - p <= 5 || TERM[inp[p + 5]] == 1
+  }
+  val ok = (c == 116 && w == 0x6575_7274u32) || (c == 110 && w == 0x6c6c_756eu32)
+  ok && (len - p <= 4 || TERM[inp[p + 4]] == 1)
 }
 
 // Stage 2 without a tape: is the token sequence one JSON text (RFC 8259 §2), with at most

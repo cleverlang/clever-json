@@ -13,3 +13,8 @@ serde = "1"
 opt-level = 3
 lto = "fat"
 codegen-units = 1
+
+[features]
+# serde_json's correctly rounded float parsing (its documented option); the differential
+# tests use it, the benchmark measures the default
+exact = ["serde_json/float_roundtrip"]
