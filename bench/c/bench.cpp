@@ -52,7 +52,7 @@ struct Work {
   std::vector<uint8_t> strs, out;
   explicit Work(size_t n)
       : idx(clever_json_idx_size(n)), tape(clever_json_tape_size(n)), stack(clever_json_stack_size()),
-        strs(clever_json_strs_size(n)), out(clever_json_minify_size(n) + 2 * n + 64) {}
+        strs(clever_json_strs_size(n)), out(clever_json_write_size(n)) {}
 };
 
 static int timeit(const std::string &lib, const std::string &op, const std::string &file, size_t iters) {
@@ -93,7 +93,8 @@ static int timeit(const std::string &lib, const std::string &op, const std::stri
         if (clever_json_is_error(t)) return 0;
         if (op == "parse") return t;
 #ifdef CLEVER_JSON_HAS_WRITE
-        uint64_t m = clever_json_write(w.tape.data(), t, w.strs.data(), w.strs.size(), w.out.data(), w.out.size());
+        uint64_t m = clever_json_write(w.tape.data(), w.tape.size(), t, w.strs.data(), w.strs.size(), w.out.data(), w.out.size(),
+                                       w.stack.data(), w.stack.size());
         return clever_json_is_error(m) ? 0 : m;
 #else
         return 0;

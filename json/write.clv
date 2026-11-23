@@ -73,18 +73,51 @@ fun schubfach(q: I64, c: U64): (U64, U64) {
 
 // ---- digits -------------------------------------------------------------------------------
 
-// The decimal digits of x into `d` (a 32-byte array) at its end: (the offset of the first,
-// the count, at most 20).
-inline fun decDigits(d: &mut Array<U8, 32>, x0: U64): (U64, U64) {
-  var x = x0
-  var n = 0u64
-  for (k in 0u64 until 20) {
-    d[(31 -% k) & 31] = (x % 10).truncU8() +% 48
-    x = x / 10
-    n = k +% 1
-    if (x == 0) { break }
+// the 8 decimal digits of x < 10^8 as ASCII, the first in the low byte: two 4-digit halves
+// in the two 32-bit halves, 2-digit quarters in the 16-bit lanes, then digits in the bytes,
+// each step a multiply by a reciprocal (exact below the bounds: cleverlang's std/floattext
+// ftDigits8, checked there for every x below 10^8; tests/difftest.py checks every integer and
+// double this writes against Python)
+inline fun digits8(x: U64): U64 {
+  val hi = x / 10000u64
+  val lo = x -% hi *% 10000u64
+  val merged = hi | (lo << 32)
+  val top = ((merged *% 10486u64) >> 20) & 0x0000_007f_0000_007fu64
+  val hundreds = ((merged -% 100u64 *% top) << 16) +% top
+  val tens = ((hundreds *% 103u64) >> 10) & 0x000f_000f_000f_000fu64
+  tens +% ((hundreds -% 10u64 *% tens) << 8) +% 0x3030_3030_3030_3030u64
+}
+
+// the number of decimal digits of x (1 for 0)
+inline fun decLen(x: U64): U64 {
+  val y = x | 1u64
+  val t = (((64u64 - clz(y).toU64()) *% 1233u64) >> 12) & 31
+  if (y < POW10_32[t]) { t } else { t + 1u64 }
+}
+
+// x < 10^n as exactly n (1 .. 20) digits, zeros first, at v[p ..] of a 64-byte view (p < 32),
+// eight at a time (a store may write up to 8 bytes past the digits); the offset after them
+inline fun writeDigits(v: &mut Bytes, p0: U64, x: U64, n0: U64): U64 {
+  if (v.len < 64) { return p0 }
+  var p = p0 & 31
+  var y = x
+  var m = if (n0 > 20) { 20u64 } else { n0 }
+  if (m > 16) {
+    val top = y / 10_000_000_000_000_000u64
+    v.storeLe64(p & 31, digits8(top) >> ((192u64 -% 8u64 *% m) & 63))
+    p = (p +% (m -% 16)) & 31
+    y = y -% top *% 10_000_000_000_000_000u64
+    m = 16
   }
-  ((32 -% n) & 31, n & 31)
+  if (m > 8) {
+    val top = y / 100_000_000u64
+    v.storeLe64(p & 31, digits8(top) >> ((128u64 -% 8u64 *% m) & 63))
+    p = (p +% (m -% 8)) & 31
+    y = y -% top *% 100_000_000u64
+    m = 8
+  }
+  v.storeLe64(p & 31, digits8(y) >> ((64u64 -% 8u64 *% m) & 63))
+  (p +% m) & 63
 }
 
 // Writes the number `x` (an I64 when `signed`) at the start of `v`, a 64-byte view: the
@@ -98,16 +131,11 @@ fun writeInt(v: &mut Bytes, x: U64, signed: Bool): U64 {
     p = 1
     u = 0u64 -% x
   }
-  var d: Array<U8, 32> = [0u8; 32]
-  val (at, n) = decDigits(d, u)
-  for (j in 0u64 until n) {
-    v[(p +% j) & 63] = d[(at +% j) & 31]
-  }
-  p +% n
+  writeDigits(v, p, u, decLen(u))
 }
 
 // Writes the double with bits `b` (finite) at the start of `v`, a 64-byte view, as Python's
-// repr writes it: the count (at most 25). Offsets are taken modulo 64 and their
+// repr writes it: the count (at most 25). Offsets are kept below 32 by masks and their
 // arithmetic wraps, which changes nothing (they stay below 32) and leaves no check.
 fun writeDouble(v: &mut Bytes, b: U64): U64 {
   if (v.len < 64) { return 0 }
@@ -129,7 +157,7 @@ fun writeDouble(v: &mut Bytes, b: U64): U64 {
   var kb = 0u64
   if (be == 0 && frac < 3) {
     s = if (frac == 1) { 5u64 } else { 1u64 }
-    kb = if (frac == 1) { 400u64 -% 324 } else { 400u64 -% 323 }
+    kb = if (frac == 1) { 400u64 - 324 } else { 400u64 - 323 }
   } else {
     val c = if (be == 0) { frac } else { frac | 0x10_0000_0000_0000u64 }
     val q = if (be == 0) { -1074i64 } else { be.truncI64() -% 1075i64 }
@@ -137,80 +165,70 @@ fun writeDouble(v: &mut Bytes, b: U64): U64 {
     s = s1
     kb = k1 & 1023
   }
-  // without trailing zeros (s < 10^17)
-  for (r in 0u64 until 17) {
-    if (s == 0 || s % 10 != 0) { break }
-    s = s / 10
+  // without trailing zeros (s < 10^17): 8, 8, 4, 2, 1 of them
+  for (r in 0u64 until 2) {
+    if (s % 100_000_000u64 == 0) {
+      s = s / 100_000_000u64
+      kb = kb +% 8
+    }
+  }
+  if (s % 10000u64 == 0) {
+    s = s / 10000u64
+    kb = kb +% 4
+  }
+  if (s % 100u64 == 0) {
+    s = s / 100u64
+    kb = kb +% 2
+  }
+  if (s % 10u64 == 0) {
+    s = s / 10u64
     kb = kb +% 1
   }
-  var d: Array<U8, 32> = [0u8; 32]
-  val (at, nd) = decDigits(d, s)
-  // value = 0.D * 10^pt (pt = k + nd), so Python's exponent is pt - 1; ptb = pt + 400
-  val ptb = kb +% nd
+  val nd = decLen(s)
+  // value = 0.D * 10^pt (pt = k + nd), Python's exponent pt - 1; ptb = pt + 400.
   // Python is positional for -4 <= pt - 1 < 16, i.e. -3 <= pt <= 16
-  if (ptb >= 397 && ptb <= 416) {
-    if (ptb <= 400) {
-      // 0.000ddd
-      v[p & 63] = 48
-      v[(p +% 1) & 63] = 46
-      p = p +% 2
-      for (z in 0u64 until 400 -% ptb) {
-        v[(p +% z) & 63] = 48
-      }
-      p = p +% (400 -% ptb)
-      for (j in 0u64 until nd) {
-        v[(p +% j) & 63] = d[(at +% j) & 31]
-      }
-      return p +% nd
-    }
+  val ptb = kb +% nd
+  if (ptb >= 397 && ptb <= 400) {
+    // 0. then -pt zeros (at most 3), then the digits
+    v.storeLe32(p & 31, 0x3030_2E30u32)
+    v[(p +% 4) & 63] = 48
+    return writeDigits(v, p +% 2 +% (400 -% ptb), s, nd)
+  }
+  if (ptb > 400 && ptb <= 416) {
     val pt = ptb -% 400
-    var dot = 0u64
-    for (j in 0u64 until nd) {
-      if (j == pt) {
-        v[(p +% j) & 63] = 46
-        dot = 1
-      }
-      v[(p +% j +% dot) & 63] = d[(at +% j) & 31]
-    }
-    p = p +% nd +% dot
     if (pt >= nd) {
-      // digits, zeros, ".0"
-      for (z in 0u64 until (pt -% nd) & 31) {
-        v[(p +% z) & 63] = 48
-      }
-      p = p +% ((pt -% nd) & 31)
-      v[p & 63] = 46
-      v[(p +% 1) & 63] = 48
-      p = p +% 2
+      // the digits, pt - nd zeros (at most 15), ".0"
+      val q = writeDigits(v, p, s, nd)
+      v.storeLe64(q & 31, 0x3030_3030_3030_3030u64)
+      v.storeLe64((q +% 8) & 31, 0x3030_3030_3030_3030u64)
+      val z = (q +% (pt -% nd)) & 31
+      v[z & 63] = 46
+      v[(z +% 1) & 63] = 48
+      return z +% 2
     }
-    return p
+    // ip.frac
+    val m = POW10_32[(nd -% pt) & 31]
+    // m >= 10 (nd > pt): the test only keeps the division's check away
+    val ip = s / (if (m == 0) { 1u64 } else { m })
+    val q = writeDigits(v, p, ip, pt)
+    v[q & 63] = 46
+    return writeDigits(v, q +% 1, s -% ip *% m, nd -% pt)
   }
-  // d.ddde+XX
-  v[p & 63] = d[at & 31]
-  p = p +% 1
+  // d.ddde+XX: the digits one place on, the first moved back over the point
+  val q = writeDigits(v, p +% 1, s, nd)
+  v[p & 63] = v[(p +% 1) & 63]
+  var e = q
   if (nd > 1) {
-    v[p & 63] = 46
-    p = p +% 1
-    for (j in 1u64 until nd) {
-      v[(p +% j -% 1) & 63] = d[(at +% j) & 31]
-    }
-    p = p +% nd -% 1
+    v[(p +% 1) & 63] = 46
+  } else {
+    e = p +% 1
   }
-  v[p & 63] = 101
-  // exponent pt - 1 = ptb - 401
+  v[e & 63] = 101
   val xneg = ptb < 401
   val ax = if (xneg) { 401 -% ptb } else { ptb -% 401 }
-  v[(p +% 1) & 63] = if (xneg) { 45u8 } else { 43u8 }
-  p = p +% 2
-  if (ax < 10) {
-    v[p & 63] = 48
-    p = p +% 1
-  }
-  val (xat, xn) = decDigits(d, ax)
-  for (j in 0u64 until xn) {
-    v[(p +% j) & 63] = d[(xat +% j) & 31]
-  }
-  p +% xn
+  v[(e +% 1) & 63] = if (xneg) { 45u8 } else { 43u8 }
+  val xn = decLen(ax)
+  writeDigits(v, e +% 2, ax, if (xn < 2) { 2u64 } else { xn })
 }
 
 // ---- strings ------------------------------------------------------------------------------
@@ -243,18 +261,21 @@ fun writeString(out: &mut Bytes, o: U64, strs: &Bytes, at: U64): U64 {
   for (step in 0u64 until n + 1) {
     if (i >= end) { break }
     if (p > room) { return err(JE_CAPACITY) }
-    if (end - i >= 16 && strs.len - i >= 16) {
+    if (strs.len - i >= 16) {
+      // 16 bytes, those past the string's end masked off (strs has room after every string)
       val v = Vec<U8, 16>.loadLe(strs, i)
+      val left = end - i
+      val lim = if (left >= 16) { 0xFFFFu64 } else { (1u64 << (left & 15)) -% 1u64 }
       val m = laneMask(v.lt(Vec<U8, 16>.splat(32)) | v.eq(Vec<U8, 16>.splat(QUOTE))
-        | v.eq(Vec<U8, 16>.splat(BACKSLASH)))
+        | v.eq(Vec<U8, 16>.splat(BACKSLASH))) & lim
+      v.storeLe(out, p)
       if (m == 0) {
-        v.storeLe(out, p)
-        p = p + 16
-        i = i + 16
+        val adv = if (left >= 16) { 16u64 } else { left }
+        p = p + adv
+        i = i + adv
       } else {
         // the bytes before the first to escape, then that one
         val j = ctz(m) & 15
-        v.storeLe(out, p)
         p = p + j
         i = i + j
         p = escapeByte(out, p, strs[i])
