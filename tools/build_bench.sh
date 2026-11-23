@@ -7,7 +7,8 @@ export CLEVER_TV=${CLEVER_TV:-strict}
 CFLAGS=${CFLAGS:--O3 -mcpu=native}
 mkdir -p out/bench
 tools/build_refs.sh
-tools/clever.sh c json/json.clv --require-noabort -o out/bench/clever_json.c > out/bench/noabort.log 2>&1 || { cat out/bench/noabort.log; exit 1; }
+req=--require-noabort; [[ ${EXPERIMENT:-0} == 1 ]] && req=""
+tools/clever.sh c json/json.clv $req -o out/bench/clever_json.c > out/bench/noabort.log 2>&1 || { cat out/bench/noabort.log; exit 1; }
 tools/clever.sh header json/json.clv -o out/bench/clever_json.h
 extra=""; grep -q clever_json_write out/bench/clever_json.h && extra="-DCLEVER_JSON_HAS_WRITE"
 clang $CFLAGS -c out/bench/clever_json.c -o out/bench/clever_json.o
