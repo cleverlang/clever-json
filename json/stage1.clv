@@ -147,9 +147,11 @@ inline fun eight(out: &mut Slice<U32>, o: U64, s0: U64, base: U32): U64 {
 // range by the bounds (no check is left).
 inline fun flatten(out: &mut Slice<U32>, bits: U64, base: U32, cnt: U64) {
   val s1 = eight(out, 0, bits, base)
-  if (cnt > 8) {
+  // past 8 (and past 16) as the bits left, not `cnt`: LLVM folds the compares of a
+  // popcount into the multiply and computes the count twice
+  if (s1 != 0) {
     val s2 = eight(out, 8, s1, base)
-    if (cnt > 16) {
+    if (s2 != 0) {
       var s = s2
       for (g in 2u64 until (cnt +% 7) / 8) { s = eight(out, 8 * g, s, base) }
     }

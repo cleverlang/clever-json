@@ -14,7 +14,8 @@
 //   minify     clever_json_minify; simdjson::minify (neither validates); yyjson: none
 //   roundtrip  parse + write minified JSON: clever_json_parse + clever_json_write;
 //              yyjson read + yyjson_write_opts; simdjson DOM parse + simdjson::minify(element)
-//   stage1     Clever's stage 1 alone (no counterpart)
+//   stage1     stage 1 alone: Clever's clever_json_stage1, simdjson's internal stage1
+//              (profiling only; the token counts differ, simdjson indexes no scalar ends)
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -102,6 +103,11 @@ static int timeit(const std::string &lib, const std::string &op, const std::stri
       }
     }
     if (lib == "simdjson") {
+      if (op == "stage1") {
+        // simdjson's own stage 1 (the parser's internal implementation; for profiling)
+        if (sj.implementation->stage1(p, n, simdjson::stage1_mode::regular)) return 0;
+        return sj.implementation->n_structural_indexes;
+      }
       if (op == "validate" || op == "parse") return sj.parse(p, n, false).error() ? 0 : 1;
       if (op == "minify") {
         size_t len = 0;
