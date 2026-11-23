@@ -123,6 +123,20 @@ with duplicate keys too, given an order-keeping object.) The differential test c
 written document against an independent Python writer, and 30,000 random-bit doubles
 against `repr`.
 
+A normal double's Schubfach digits are 16 or 17 (`writeDouble17`). They are converted to
+text once (two `digits8` words and a first digit), the trailing zeros are counted on the
+text by one CLZ, and the layout is made by moving the text with 16-byte loads and stores.
+No division strips the zeros or splits the integer part from the fraction. Schubfach's
+last step picks among its candidates by selects, because which one lies in the interval
+depends on the double and the branches mispredicted. Subnormals take the general path,
+whose zero stripping is Dragonbox's divisibility test (a multiply by the inverse of 5^j,
+rotated right by j).
+
+Stage 2 (`tape.clv`) keeps the scope being read in locals: its kind, its tape index and its
+count. An open saves the enclosing scope on the stack (2 words per level), and its close
+restores it. A step inside an object always starts with a key, so the kind alone says
+whether to read one.
+
 ## Total on untrusted input
 
 `@noabort(strict)` is checked by `clever prove` and by `clever c --require-noabort` on every
@@ -156,7 +170,8 @@ below. Each one is a clean error return, or a check clang folds or hoists.
   (`numberSkip`) flags a number that may overflow as it goes, so the walk keeps one value
   live. The rare flagged number is scanned again, and the exact conversion decides it.
 
-What it cost, against the copied code in the same build (simdjson's time = 1):
+What it cost in Round 1, against the copied code in the same build (simdjson's time = 1;
+BENCHMARKS.md has Round 2):
 
 | | twitter | canada | citm | gsoc |
 |---|---|---|---|---|
@@ -210,6 +225,16 @@ These are notes for cleverlang; each one was worked around here, not patched the
   run the same vector code: the LLVM route lowers `laneMask` and `clmulLo` lane by lane,
   and `--direct` scalarizes the vectors.
 - **No `continue`.** A flag stands in for it.
+- **A `while` measure is not seen to decrease across an inner loop.** Stage 2's step
+  counter (`for step in 0 until n + 1`) could become `while (i < n) decreases (n - i)`
+  only with a runtime test of the progress at the end of the body. It proved, and was
+  5% slower on canada, so the counter stays.
+- **No `noinline`.** clang inlines stage 1, stage 2 and the number and string helpers into
+  one `clever_json_parse` (about 3,600 lines of assembly), and its register allocation decides
+  much of the speed. Round 2 measured edits that should each have saved work (separate
+  quote and backslash masks, a 64-lane combined mask, a branch-free fraction scan, a
+  pipelined stage 1, bit reversal in the index writer). Under parse each lost 1 to 8%,
+  and a forced out-of-line number parser lost 2% (BENCHMARKS.md lists them).
 
 ## Wasm
 
@@ -217,5 +242,5 @@ Both routes are built with every obligation required (`tools/build_wasm.sh`). Th
 import nothing. The gate runs every differential input through both under
 `node --no-maglev` (parse, validate, write) and requires the model's answer. They are slow,
 because stage 1 is vector code. On twitter, validate runs at 0.14 GB/s by the LLVM route and
-0.30 GB/s by `--direct`, while V8's `JSON.parse` does 1.17 GB/s. BENCHMARKS.md has the
+0.31 GB/s by `--direct`, while V8's `JSON.parse` does 1.15 GB/s. BENCHMARKS.md has the
 measurements. A target-specific stage 1 needs `@native`, which is reserved for std.

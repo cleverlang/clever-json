@@ -29,12 +29,13 @@ Clever's own emitter.
   generated and corpus inputs, natively, under ASan/UBSan and through both wasm routes.
   simdjson, yyjson, serde_json and sonic-rs run on the same inputs. Every difference from
   the model must be classified, and an unclassified one fails the run.
-- **Speed.** BENCHMARKS.md has every row against all four libraries, wins and losses.
-  Against serde_json Clever is faster on 17 of 18 rows (one tie), and against sonic-rs on
-  13 of 18. It ties or beats simdjson on minify and on validate, though the validate rows
-  compare against simdjson's full DOM parse. **It loses to simdjson on parse (1.16x to
-  1.43x its time), to yyjson on parse and roundtrip on five of six files, and in wasm runs 6
-  to 12 times slower than yyjson's emscripten build.**
+- **Speed.** BENCHMARKS.md has every row against all four libraries, wins and losses, and
+  a Round 1 to Round 2 comparison. Against serde_json Clever is faster on all 18 rows, and
+  against sonic-rs on 13. It ties or beats simdjson on validate, on roundtrip except
+  gsoc-2018, and on minify except citm_catalog, though the validate rows compare against
+  simdjson's full DOM parse. **It loses to simdjson on parse (1.15x to 1.37x its time),
+  to yyjson on parse and roundtrip on five of six files, and in wasm runs 6 to 12 times
+  slower than yyjson's emscripten build.**
 
 ## Layout
 
@@ -43,8 +44,8 @@ Clever's own emitter.
 | `json/` | the Clever package `json`: `stage1` (64-byte vector masks), `utf8`, `validate`, `grammar`, `minify`, `strings`, `number`, `exact`, `tape`, `write`, `tables_write` (generated), `query`, `unescape`, `laws`, `chars`; the exports are in `json.clv` |
 | `dist/` | the drop-in files: `clever_json.c`, `clever_json.h`, `clever_json.wasm` (`--direct`), `clever_json.simd.wasm` (LLVM); the gate regenerates them byte for byte |
 | `tests/` | the gate (`run.sh`), the model, the differential test, the C and wasm drivers, the reference drivers (`ref/refs.cpp`), JSONTestSuite (vendored, MIT) |
-| `bench/` | `c/bench.cpp` (Clever, simdjson, yyjson in one process), `rust/` (serde_json, sonic-rs), `wasm/bench.mjs`, `run.py`, `report.py`, `results/` |
-| `tools/` | `clever.sh` (the pinned compiler), `heavy.sh` (the host lock), `prove.sh`, `sites.py`, `obligations.sh`, `gen_tables.py`, `dist.sh`, `build_*.sh`, `fetch_deps.sh`, `pin_compiler.sh`, `ab.sh` |
+| `bench/` | `c/bench.cpp` (Clever, simdjson, yyjson in one process), `rust/` (serde_json, sonic-rs), `wasm/` (`run.sh`), `run.py`, `report.py`, `compare.py` (Round 1 to Round 2), `results/` |
+| `tools/` | `clever.sh` (the pinned compiler), `heavy.sh` (the host lock), `prove.sh`, `sites.py`, `obligations.sh`, `gen_tables.py`, `dist.sh`, `build_*.sh`, `fetch_deps.sh`, `pin_compiler.sh`, `ab.sh`, `ab2.sh` (two builds against each other) |
 | `docs/DESIGN.md` | modules, the tape, the policy, how the code stays total, proven vs tested, the compiler's lessons |
 
 ## Use from C
