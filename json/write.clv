@@ -55,23 +55,26 @@ fun schubfach(q: I64, c: U64): (U64, U64) {
   val vbr = schRop(g1, g0, cbr << h)
   val s = vb >> 2
   val kb = (k +% 400i64).truncU64()
-  if (s >= 10u64) {
-    // one digit fewer: floor(s / 10) * 10 and the next multiple of 10
-    val sp10 = 10u64 *% mulHi(s, 1844674407370955168u64)
-    val tp10 = sp10 +% 10u64
-    val upin = vbl +% out <= sp10 << 2
-    val wpin = (tp10 << 2) +% out <= vbr
-    if (upin != wpin) { return (if (upin) { sp10 } else { tp10 }, kb) }
-  }
+  // every candidate, then one choice by selects: which of them lies in the interval
+  // depends on the double and is a branch no predictor learns.
+  // One digit fewer: floor(s / 10) * 10 and the next multiple of 10 (for s >= 10)
+  val sp10 = 10u64 *% mulHi(s, 1844674407370955168u64)
+  val tp10 = sp10 +% 10u64
+  val upin = vbl +% out <= sp10 << 2
+  val wpin = (tp10 << 2) +% out <= vbr
   val t = s +% 1u64
   val uin = vbl +% out <= s << 2
   val win = (t << 2) +% out <= vbr
-  if (uin != win) { return (if (uin) { s } else { t }, kb) }
   val mid = (s +% t) << 1
-  (if (vb < mid || (vb == mid && (s & 1u64) == 0u64)) { s } else { t }, kb)
+  val near = select(vb < mid || (vb == mid && (s & 1u64) == 0u64), s, t)
+  val one = select(uin != win, select(uin, s, t), near)
+  (select(s >= 10u64 && upin != wpin, select(upin, sp10, tp10), one), kb)
 }
 
 // ---- digits -------------------------------------------------------------------------------
+
+// x rotated right by r (1 .. 63; LLVM folds it into one ROR)
+inline fun rotr(x: U64, r: U64): U64 = (x >> (r & 63)) | (x << ((64u64 -% r) & 63))
 
 // the 8 decimal digits of x < 10^8 as ASCII, the first in the low byte: two 4-digit halves
 // in the two 32-bit halves, 2-digit quarters in the 16-bit lanes, then digits in the bytes,
@@ -165,23 +168,35 @@ fun writeDouble(v: &mut Bytes, b: U64): U64 {
     s = s1
     kb = k1 & 1023
   }
-  // without trailing zeros (s < 10^17): 8, 8, 4, 2, 1 of them
+  // a normal double's s has 16 or 17 digits (Schubfach's scaling; s < 10^17): written as
+  // ASCII, they give the trailing zeros by one CLZ, and no division strips them
+  if (s >= 1_000_000_000_000_000u64 && s < 100_000_000_000_000_000u64) {
+    return writeDouble17(v, p, s, kb)
+  }
+  // without trailing zeros (s < 10^17): 8, 8, 4, 2, 1 of them. s is a multiple of 10^j
+  // exactly when s times the inverse of 5^j (mod 2^64), rotated right by j, is at most
+  // (2^64 - 1) / 10^j, and then that is s / 10^j (Dragonbox's test: one multiply, no
+  // division)
   for (r in 0u64 until 2) {
-    if (s % 100_000_000u64 == 0) {
-      s = s / 100_000_000u64
+    val q8 = rotr(s *% 0xc767_074b_22e9_0e21u64, 8)
+    if (q8 <= 0x2a_f31d_c461u64) {
+      s = q8
       kb = kb +% 8
     }
   }
-  if (s % 10000u64 == 0) {
-    s = s / 10000u64
+  val q4 = rotr(s *% 0xd288_ce70_3afb_7e91u64, 4)
+  if (q4 <= 0x6_8db8_bac7_10cbu64) {
+    s = q4
     kb = kb +% 4
   }
-  if (s % 100u64 == 0) {
-    s = s / 100u64
+  val q2 = rotr(s *% 0x8f5c_28f5_c28f_5c29u64, 2)
+  if (q2 <= 0x28f_5c28_f5c2_8f5cu64) {
+    s = q2
     kb = kb +% 2
   }
-  if (s % 10u64 == 0) {
-    s = s / 10u64
+  val q1 = rotr(s *% 0xcccc_cccc_cccc_cccdu64, 1)
+  if (q1 <= 0x1999_9999_9999_9999u64) {
+    s = q1
     kb = kb +% 1
   }
   val nd = decLen(s)
@@ -206,13 +221,13 @@ fun writeDouble(v: &mut Bytes, b: U64): U64 {
       v[(z +% 1) & 63] = 48
       return z +% 2
     }
-    // ip.frac
-    val m = POW10_32[(nd -% pt) & 31]
-    // m >= 10 (nd > pt): the test only keeps the division's check away
-    val ip = s / (if (m == 0) { 1u64 } else { m })
-    val q = writeDigits(v, p, ip, pt)
-    v[q & 63] = 46
-    return writeDigits(v, q +% 1, s -% ip *% m, nd -% pt)
+    // ip.frac: the digits, then the fraction's (nd - pt <= 16 of them) moved one place on
+    // over the point
+    val q = writeDigits(v, p, s, nd)
+    val frac = Vec<U8, 16>.loadLe(v, (p +% pt) & 31)
+    frac.storeLe(v, (p +% pt +% 1) & 31)
+    v[(p +% pt) & 63] = 46
+    return q +% 1
   }
   // d.ddde+XX: the digits one place on, the first moved back over the point
   val q = writeDigits(v, p +% 1, s, nd)
@@ -227,6 +242,83 @@ fun writeDouble(v: &mut Bytes, b: U64): U64 {
   val xneg = ptb < 401
   val ax = if (xneg) { 401 -% ptb } else { ptb -% 401 }
   v[(e +% 1) & 63] = if (xneg) { 45u8 } else { 43u8 }
+  val xn = decLen(ax)
+  writeDigits(v, e +% 2, ax, if (xn < 2) { 2u64 } else { xn })
+}
+
+// The digits of s (16 or 17 of them, `n0`) at v[b ..] of a 64-byte view (b <= 8): the
+// first, then two words of 8 (`digits8`), the first stored where a 16-digit s puts its
+// first word (it is overwritten then).
+inline fun putDigits17(v: &mut Bytes, b0: U64, hi: U64, d1: U64, d2: U64, n0: U64) {
+  if (v.len < 64) { return }
+  val b = b0 & 15
+  v[b] = (48u64 +% hi).truncU8()
+  val o = (b +% (n0 -% 16)) & 15
+  v.storeLe64(o, d1)
+  v.storeLe64(o + 8, d2)
+}
+
+// `writeDouble` for 10^15 <= s < 10^17, the case of every normal double, after the sign at
+// v[0 .. p): the digits written once as text, the trailing zeros counted on the text (the
+// last digit is the top byte of the second word), and the layout made by moving the text
+// (16-byte loads and stores; the view leaves room for them).
+fun writeDouble17(v: &mut Bytes, p0: U64, s: U64, kb: U64): U64 {
+  if (v.len < 64) { return 0 }
+  val p = p0 & 1
+  val n0 = if (s >= 10_000_000_000_000_000u64) { 17u64 } else { 16u64 }
+  val hi = s / 10_000_000_000_000_000u64
+  val rest = s -% hi *% 10_000_000_000_000_000u64
+  val mid = rest / 100_000_000u64
+  val d1 = digits8(mid)
+  val d2 = digits8(rest -% mid *% 100_000_000u64)
+  val z1 = d1 -% 0x3030_3030_3030_3030u64
+  val z2 = d2 -% 0x3030_3030_3030_3030u64
+  // s >= 10^15 is not a multiple of 10^16 unless n0 = 17, when its first digit is not 0
+  val tz = if (z2 != 0) { clz(z2) >> 3 } else if (z1 != 0) { 8u64 +% (clz(z1) >> 3) } else { 16u64 }
+  val nd = n0 -% tz
+  // value = 0.D * 10^pt (pt = k + n0), Python's exponent pt - 1; ptb = pt + 400.
+  // Python is positional for -4 <= pt - 1 < 16, i.e. -3 <= pt <= 16
+  val ptb = kb +% n0
+  if (ptb >= 397 && ptb <= 400) {
+    // 0. then -pt zeros (at most 3), then the digits
+    v.storeLe32(p, 0x3030_2E30u32)
+    v[p + 4] = 48
+    val b = p +% 2 +% (400 -% ptb)
+    putDigits17(v, b, hi, d1, d2, n0)
+    return (b +% nd) & 63
+  }
+  putDigits17(v, p, hi, d1, d2, n0)
+  if (ptb > 400 && ptb <= 416) {
+    val pt = (ptb -% 400) & 31
+    if (pt >= nd) {
+      // the digits, pt - nd zeros (at most 15, over the digits' own zeros), ".0"
+      v.storeLe64((p +% nd) & 31, 0x3030_3030_3030_3030u64)
+      v.storeLe64((p +% nd +% 8) & 31, 0x3030_3030_3030_3030u64)
+      val z = (p +% pt) & 31
+      v[z] = 46
+      v[z + 1] = 48
+      return z +% 2
+    }
+    // ip.frac: the fraction's digits (nd - pt <= 16) moved one place on over the point
+    val f = Vec<U8, 16>.loadLe(v, (p +% pt) & 31)
+    f.storeLe(v, (p +% pt +% 1) & 31)
+    v[(p +% pt) & 31] = 46
+    return (p +% nd +% 1) & 63
+  }
+  // d.ddde+XX: the digits after the first moved one place on over the point
+  var e0 = p + 1
+  if (nd > 1) {
+    val f = Vec<U8, 16>.loadLe(v, p + 1)
+    f.storeLe(v, p + 2)
+    v[p + 1] = 46
+    e0 = p +% 1 +% nd
+  }
+  // e0 <= 19: the mask changes nothing
+  val e = e0 & 31
+  v[e] = 101
+  val xneg = ptb < 401
+  val ax = if (xneg) { 401 -% ptb } else { ptb -% 401 }
+  v[e + 1] = if (xneg) { 45u8 } else { 43u8 }
   val xn = decLen(ax)
   writeDigits(v, e +% 2, ax, if (xn < 2) { 2u64 } else { xn })
 }

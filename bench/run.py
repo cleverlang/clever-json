@@ -2,6 +2,10 @@
 """The benchmark: clever-json against simdjson, yyjson, serde_json and sonic-rs.
 
   bench/run.py [--rounds 11] [--files twitter,canada,...] [--ops parse,...] [--out FILE]
+               [--cbench PATH] [--label TEXT]
+
+--cbench times another build of bench/c/bench.cpp (BENCHMARKS.md's Round 1 row: the same
+bench linked against the C of an earlier commit, re-timed in the same session).
 
 Each sample is a fresh process that times ITERS calls (about 40 ms of work, calibrated once
 per row); the order of the libraries rotates every round; round 0 is warmup and is
@@ -49,7 +53,12 @@ def main(argv):
     ap.add_argument("--files", default="twitter,citm_catalog,canada,gsoc-2018,github_events,twitterescaped")
     ap.add_argument("--ops", default="parse,validate,minify,roundtrip")
     ap.add_argument("--out", default=os.path.join(ROOT, "bench", "results", "latest.json"))
+    ap.add_argument("--cbench", default=None)
+    ap.add_argument("--label", default="")
     a = ap.parse_args(argv)
+    global C
+    if a.cbench:
+        C = os.path.abspath(a.cbench)
     t0 = time.time()
     rows = []
     load0 = os.getloadavg()[0]
@@ -80,6 +89,7 @@ def main(argv):
     res = {"date": time.strftime("%F %T"), "load_start": load0, "load_end": os.getloadavg()[0],
            "simdjson_impl": info, "rounds": a.rounds, "seconds": time.time() - t0,
            "compiler": open(os.path.join(ROOT, "deps", "clever", "COMMIT")).read().strip(),
+           "label": a.label, "cbench": os.path.relpath(C, ROOT),
            "rows": rows}
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     json.dump(res, open(a.out, "w"), indent=1)
