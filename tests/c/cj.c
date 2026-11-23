@@ -209,7 +209,7 @@ static void ptr_token(sbuf *path, const uint8_t *s, uint32_t n) {
   }
 }
 
-static uint64_t qwalk(qctx *q, sbuf *path, uint64_t at, int depth);
+static uint64_t qwalk(qctx *q, sbuf *path, uint64_t at, int shadowed);
 
 static int check_ptr(qctx *q, sbuf *path, uint64_t at) {
   size_t n = path->n;
@@ -218,14 +218,15 @@ static int check_ptr(qctx *q, sbuf *path, uint64_t at) {
   free(scratch);
   q->checked++;
   if (r == at) return 1;
-  // a repeated key: the pointer names the first member with it, whose value then differs
-  if (!clever_json_is_error(r) && r < at) return 1;
   q->bad = "pointer";
   return 0;
 }
 
-static uint64_t qwalk(qctx *q, sbuf *path, uint64_t at, int depth) {
-  if (!check_ptr(q, path, at)) return 0;
+// `shadowed`: the path goes through a key that an earlier member of the same object repeats,
+// so the pointer names that member's subtree instead (RFC 6901 leaves duplicates to the
+// implementation; here the first wins); below it, only find, index and skip are checked
+static uint64_t qwalk(qctx *q, sbuf *path, uint64_t at, int shadowed) {
+  if (!shadowed && !check_ptr(q, path, at)) return 0;
   uint64_t w = q->tape[at];
   uint8_t kind = (uint8_t)(w >> 56);
   uint64_t next = clever_json_skip(q->tape, q->words, q->words, at);
@@ -236,7 +237,7 @@ static uint64_t qwalk(qctx *q, sbuf *path, uint64_t at, int depth) {
       if (clever_json_index(q->tape, q->words, q->words, at, i) != j) { q->bad = "index"; return 0; }
       size_t keep = path->n;
       char t[32]; snprintf(t, sizeof t, "/%" PRIu64, i); puts_(path, t);
-      j = qwalk(q, path, j, depth + 1);
+      j = qwalk(q, path, j, shadowed);
       path->n = keep;
       if (!j) return 0;
       i++;
@@ -252,7 +253,7 @@ static uint64_t qwalk(qctx *q, sbuf *path, uint64_t at, int depth) {
       if (clever_json_is_error(f) || f > j + 1) { q->bad = "find"; return 0; }
       size_t keep = path->n;
       ptr_token(path, q->strs + off + 4, len);
-      j = qwalk(q, path, j + 1, depth + 1);
+      j = qwalk(q, path, j + 1, shadowed || f != j + 1);
       path->n = keep;
       if (!j) return 0;
     }

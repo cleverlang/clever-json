@@ -399,6 +399,7 @@ def main(argv):
 
     for exe in builds:
         tag = os.path.basename(exe)
+        bad0 = bad
         canon = run([exe, "canon", bp])
         val = run([exe, "validate", bp])
         mini = run([exe, "minify", bp])
@@ -454,8 +455,8 @@ def main(argv):
                 bad += 1
                 if bad <= 10:
                     print("DIFF %s number %r\n  clever: %s\n  model:  %s" % (tag, x[:80], nu[i], exp))
-        if bad:
-            print("FAIL: %s: %d differences from the model" % (tag, bad))
+        if bad > bad0:
+            print("FAIL: %s: %d differences from the model" % (tag, bad - bad0))
         else:
             print("   %s: parse, validate, minify, write equal the model on all %d inputs; %d values"
                   " found back by JSON Pointer; %d string bodies, %d numbers"
@@ -463,6 +464,7 @@ def main(argv):
     for mod in [m for m in a.wasm.split(",") if m]:
         lines = run(["node", "--no-maglev", os.path.join(HERE, "wasm", "run.mjs"), mod, bp, "all"])
         tag = os.path.basename(mod)
+        bad0 = bad
         for i, b in enumerate(docs):
             parts = lines[i].split("|")
             got = parts[0] if not parts[0].startswith("ERR") else "ERR"
@@ -472,8 +474,8 @@ def main(argv):
                 report(tag + " validate", i, parts[1], want[i])
             if want[i] != "ERR" and parts[2] != "OK " + model.write(want[i]).hex():
                 report(tag + " write", i, parts[2][:200], model.write(want[i]).hex()[:200])
-        if bad:
-            print("FAIL: %s: %d differences from the model" % (tag, bad))
+        if bad > bad0:
+            print("FAIL: %s: %d differences from the model" % (tag, bad - bad0))
         else:
             print("   %s: parse, validate, write equal the model on all %d inputs" % (tag, len(docs)))
     if a.refs:
