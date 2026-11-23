@@ -38,11 +38,13 @@ inline fun classify(v: Vec<U8, 64>): (U64, U64) {
 // one. Returns (escaped, carry for the next block). simdjson's subtraction form: a
 // backslash run starting on an even bit, minus its start, leaves the code that marks every
 // second byte of the run and the byte after an odd run.
-inline fun escapes(bs: U64, carry: U64): (U64, U64) {
+inline fun escapeCode(bs: U64, carry: U64): U64 {
   val potential = bs & ~carry
-  val code = (((potential << 1) | ODD_BITS) -% potential) ^ ODD_BITS
-  (code ^ (bs | carry), (code & bs) >> 63)
+  (((potential << 1) | ODD_BITS) -% potential) ^ ODD_BITS
 }
+inline fun escapedOf(bs: U64, carry: U64): U64 = escapeCode(bs, carry) ^ (bs | carry)
+inline fun escCarryOf(bs: U64, carry: U64): U64 = (escapeCode(bs, carry) & bs) >> 63
+inline fun escapes(bs: U64, carry: U64): (U64, U64) = (escapedOf(bs, carry), escCarryOf(bs, carry))
 
 // The strings of a block: (escaped, quote, inside, escape carry, inside carry). `quote`
 // holds the quotes that are not escaped; `inside` is set from an opening quote up to the

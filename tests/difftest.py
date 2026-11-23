@@ -458,12 +458,19 @@ def main(argv):
               " found back by JSON Pointer; %d string bodies, %d numbers%s"
               % (tag, len(docs), values, len(bodies), len(nums), "" if not bad else "; %d DIFFERENCES" % bad))
     for mod in [m for m in a.wasm.split(",") if m]:
-        lines = run(["node", "--no-maglev", os.path.join(HERE, "wasm", "run.mjs"), mod, bp])
+        lines = run(["node", "--no-maglev", os.path.join(HERE, "wasm", "run.mjs"), mod, bp, "all"])
+        tag = os.path.basename(mod)
         for i, b in enumerate(docs):
-            got = lines[i] if not lines[i].startswith("ERR") else "ERR"
+            parts = lines[i].split("|")
+            got = parts[0] if not parts[0].startswith("ERR") else "ERR"
             if got != want[i]:
-                report(os.path.basename(mod) + " parse", i, lines[i], want[i])
-        print("   %s: parse equals the model on all %d inputs" % (os.path.basename(mod), len(docs)))
+                report(tag + " parse", i, parts[0], want[i])
+            if (parts[1] == "OK") != want[i].startswith("OK"):
+                report(tag + " validate", i, parts[1], want[i])
+            if want[i] != "ERR" and parts[2] != "OK " + model.write(want[i]).hex():
+                report(tag + " write", i, parts[2][:200], model.write(want[i]).hex()[:200])
+        print("   %s: parse, validate, write equal the model on all %d inputs%s"
+              % (tag, len(docs), "" if not bad else "; %d DIFFERENCES" % bad))
     if a.refs:
         known = load_known()
         refs = os.path.join(ROOT, "out", "ref")

@@ -1,0 +1,177 @@
+package json
+
+// Laws: what the word-level tricks compute, each against a reference written byte by byte
+// or by the definition, proven by the Clever kernel (`clever prove`, bit-blasting with the
+// standard axioms only). docs/DESIGN.md ("What is proven, what is tested") lists them with
+// what each one covers and what is tested instead.
+
+// ---- results -------------------------------------------------------------------------------
+
+// every error code comes back from its result, and the result is an error
+law err_roundtrip(c: U64): !(c >= 1u64 && c <= 63u64) || (isError(err(c)) && errCode(err(c)) == c)
+  proof by bv
+
+// no size below 2^63 is an error (sizes are below 2^32 here)
+law size_not_error(r: U64): r >= 0x8000_0000_0000_0000u64 || !isError(r)
+  proof by bv
+
+// a tape word gives back its kind and its payload (payloads are below 2^56)
+law word_fields(kind: U8, p: U64): p >= 0x100_0000_0000_0000u64
+  || ((word(kind, p) >> 56) == kind.toU64() && (word(kind, p) & 0xFF_FFFF_FFFF_FFFFu64) == p)
+  proof by bv
+
+// the big integers' limb index is inside their 128-word workspace
+law limb_in_range(x: U64, i: U64): limb(x, i) < 2u64 * BIG
+  proof by bv
+
+// ---- stage 1 -------------------------------------------------------------------------------
+
+// The prefix xor by one carry-less product (PMULL) equals six shift-xors: bit i of the
+// result is the xor of bits 0 .. i (the inside of strings).
+fun prefixXorShifts(x0: U64): U64 {
+  var x = x0
+  x = x ^ (x << 1)
+  x = x ^ (x << 2)
+  x = x ^ (x << 4)
+  x = x ^ (x << 8)
+  x = x ^ (x << 16)
+  x ^ (x << 32)
+}
+// (a law over the vector primitive: the kernel does not translate vectors, so `clever test`
+// tests it, tests/tested_laws.txt)
+law prefix_xor(x: U64): prefixXor(x) == prefixXorShifts(x)
+
+// ---- digits --------------------------------------------------------------------------------
+
+inline fun byteOf(x: U64, i: U64): U64 = (x >> (8u64 * i)) & 255u64
+inline fun notDigitByte(x: U64, i: U64): U64 {
+  val b = byteOf(x, i)
+  if (b < 48u64 || b > 57u64) { 0x80u64 << (8u64 * i) } else { 0u64 }
+}
+// the bytes of x that are not digits, one flag (0x80) per byte, each byte tested alone
+fun notDigitsRef(x: U64): U64 =
+  notDigitByte(x, 0) | notDigitByte(x, 1) | notDigitByte(x, 2) | notDigitByte(x, 3)
+  | notDigitByte(x, 4) | notDigitByte(x, 5) | notDigitByte(x, 6) | notDigitByte(x, 7)
+fun notDigitsSwar(x: U64): U64 =
+  ((x +% 0x4646_4646_4646_4646u64) | (x -% 0x3030_3030_3030_3030u64)) & 0x8080_8080_8080_8080u64
+
+// `leadingDigits` takes the lowest flag of the SWAR form: it is the lowest flag of the
+// per-byte reference (a borrow or a carry only crosses into a byte above one that is not a
+// digit), so the count of leading digits is exact
+law leading_digits_lowest(x: U64): (notDigitsSwar(x) & (0u64 -% notDigitsSwar(x)))
+  == (notDigitsRef(x) & (0u64 -% notDigitsRef(x)))
+  proof by bv
+
+// `eightDigits` of 8 digit bytes (the first in the low byte) is their decimal value
+fun eightDigitsRef(x: U64): U64 =
+  (byteOf(x, 0) - 48u64) * 10000000u64 + (byteOf(x, 1) - 48u64) * 1000000u64
+  + (byteOf(x, 2) - 48u64) * 100000u64 + (byteOf(x, 3) - 48u64) * 10000u64
+  + (byteOf(x, 4) - 48u64) * 1000u64 + (byteOf(x, 5) - 48u64) * 100u64
+  + (byteOf(x, 6) - 48u64) * 10u64 + (byteOf(x, 7) - 48u64)
+// (the product terms exceed the bit-blaster's 100000 nodes: tested, on words whose 8 bytes
+// are digits made from the seed's bytes, so no test case is vacuous)
+inline fun digitByte(s: U64, i: U64): U64 = (48u64 + byteOf(s, i) % 10u64) << (8u64 * i)
+fun digitsWord(s: U64): U64 =
+  digitByte(s, 0) | digitByte(s, 1) | digitByte(s, 2) | digitByte(s, 3) | digitByte(s, 4)
+  | digitByte(s, 5) | digitByte(s, 6) | digitByte(s, 7)
+law eight_digits(s: U64): eightDigits(digitsWord(s)) == eightDigitsRef(digitsWord(s))
+
+// ---- strings -------------------------------------------------------------------------------
+
+inline fun specialByte(x: U64, i: U64): Bool {
+  val b = byteOf(x, i)
+  b < 32u64 || b == 34u64 || b == 92u64
+}
+fun anySpecialRef(x: U64): Bool =
+  specialByte(x, 0) || specialByte(x, 1) || specialByte(x, 2) || specialByte(x, 3)
+  || specialByte(x, 4) || specialByte(x, 5) || specialByte(x, 6) || specialByte(x, 7)
+fun swarSpecial(x: U64): Bool {
+  val lt = (x -% 0x2020_2020_2020_2020u64) & ~x
+  val q = x ^ 0x2222_2222_2222_2222u64
+  val qz = (q -% 0x0101_0101_0101_0101u64) & ~q
+  val b = x ^ 0x5C5C_5C5C_5C5C_5C5Cu64
+  val bz = (b -% 0x0101_0101_0101_0101u64) & ~b
+  ((lt | qz | bz) & 0x8080_8080_8080_8080u64) != 0u64
+}
+// the unescaper's 8-byte fast path never copies a block of ASCII that holds a control
+// character, a quote or a backslash
+law unescape_filter(x: U64): (x & 0x8080_8080_8080_8080u64) != 0u64 || !anySpecialRef(x) || swarSpecial(x)
+  proof by bv
+
+// HEX is the value of a hexadecimal digit and 16 for every other byte
+fun hexRef(c: U8): U8 =
+  if (c >= 48u8 && c <= 57u8) { c - 48u8 }
+  else if (c >= 97u8 && c <= 102u8) { c - 87u8 }
+  else if (c >= 65u8 && c <= 70u8) { c - 55u8 }
+  else { 16u8 }
+fun hexTableOk(): Bool {
+  var ok = true
+  for (i in 0u64 until 256) { if (HEX[i] != hexRef(i.truncU8())) { ok = false } }
+  ok
+}
+law hex_table(): hexTableOk()
+  proof by decide
+
+// ESC is the byte of the escapes \" \\ \/ \b \f \n \r \t and 0 for every other byte
+fun escRef(c: U8): U8 =
+  if (c == 34u8) { 34u8 } else if (c == 92u8) { 92u8 } else if (c == 47u8) { 47u8 }
+  else if (c == 98u8) { 8u8 } else if (c == 102u8) { 12u8 } else if (c == 110u8) { 10u8 }
+  else if (c == 114u8) { 13u8 } else if (c == 116u8) { 9u8 } else { 0u8 }
+fun escTableOk(): Bool {
+  var ok = true
+  for (i in 0u64 until 256) { if (ESC[i] != escRef(i.truncU8())) { ok = false } }
+  ok
+}
+law esc_table(): escTableOk()
+  proof by decide
+
+// TERM marks exactly the bytes that may end a number or a literal: whitespace and , : [ ] { }
+fun termRef(c: U8): U8 =
+  if (c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 || c == 44u8 || c == 58u8 || c == 91u8
+      || c == 93u8 || c == 123u8 || c == 125u8) { 1u8 } else { 0u8 }
+fun termTableOk(): Bool {
+  var ok = true
+  for (i in 0u64 until 256) { if (TERM[i] != termRef(i.truncU8())) { ok = false } }
+  ok
+}
+law term_table(): termTableOk()
+  proof by decide
+
+// the writer's short escapes: \b \t \n \f \r for 8, 9, 10, 12, 13, and \u00XX for the rest
+fun shortEscRef(c: U8): U8 =
+  if (c == 8u8) { 98u8 } else if (c == 9u8) { 116u8 } else if (c == 10u8) { 110u8 }
+  else if (c == 12u8) { 102u8 } else if (c == 13u8) { 114u8 } else { 0u8 }
+fun shortEscOk(): Bool {
+  var ok = true
+  for (i in 0u64 until 32) { if (SHORT_ESC[i] != shortEscRef(i.truncU8())) { ok = false } }
+  ok
+}
+law short_esc_table(): shortEscOk()
+  proof by decide
+
+// ---- the escaped characters ------------------------------------------------------------------
+
+// The bytes escaped by a backslash, byte by byte: a byte is escaped when the backslash run
+// right before it (counting the carry from the block before) is odd; such a byte, even a
+// backslash, does not escape the next one. Returns bit 0: the pending escape (the carry out),
+// bits 1 .. 64: the escaped bytes.
+fun escapesRef(bs: U64, carry: U64): U128 {
+  var esc = 0u64
+  var pending = carry & 1u64
+  for (i in 0u64 until 64) {
+    val bit = (bs >> i) & 1u64
+    if (pending == 1u64) {
+      esc = esc | (1u64 << i)
+      pending = 0u64
+    } else {
+      pending = bit
+    }
+  }
+  (esc.toU128() << 1u128) | pending.toU128()
+}
+
+// stage 1's subtraction form (simdjson's) finds exactly those, and the carry into the next
+// block is the pending escape. (Tested: the bit-blasted reference passes 8 GB.)
+law escapes_exact(bs: U64, carry: U64): carry > 1u64
+  || (escapedOf(bs, carry).toU128() == (escapesRef(bs, carry) >> 1u128)
+      && escCarryOf(bs, carry).toU128() == (escapesRef(bs, carry) & 1u128))
