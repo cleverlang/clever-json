@@ -70,6 +70,51 @@ inline fun putUtf8(strs: &mut Bytes, d: U64, cp: U64): U64 {
   4
 }
 
+// One `\u` escape at buf[e] (a backslash, then `u`; `e + 5 < len` is the caller's), or a
+// surrogate pair from there, written as UTF-8 at strs[dst] (4 bytes of room are the
+// caller's): (the offset after it in buf, the offset after it in strs), the first an error
+// (ESCAPE, SURROGATE) when it is not one. Each four digits by one pass of HEX lookups,
+// giving the value and whether every digit is one. One exit.
+inline fun uEscape(buf: &Bytes, len: U64, e: U64, strs: &mut Bytes, dst: U64): (U64, U64) {
+  var rs = err(JE_ESCAPE)
+  var rd = dst
+  if (e < len && len - e > 5 && buf.len >= len + 64) {
+    val h0 = HEX[buf[e + 2]]
+    val h1 = HEX[buf[e + 3]]
+    val h2 = HEX[buf[e + 4]]
+    val h3 = HEX[buf[e + 5]]
+    val u = (h0.toU64() << 12) | (h1.toU64() << 8) | (h2.toU64() << 4) | h3.toU64()
+    if ((h0 | h1 | h2 | h3) >= 16) {
+      rs = err(JE_ESCAPE)
+    } else if (u >= 0xDC00 && u < 0xE000) {
+      rs = err(JE_SURROGATE)
+    } else if (u >= 0xD800 && u < 0xDC00) {
+      // a high surrogate: an escaped low one must follow, inside the document
+      if (len - e <= 11 || buf[e + 6] != BACKSLASH || buf[e + 7] != 117) {
+        rs = err(JE_SURROGATE)
+      } else {
+        val g0 = HEX[buf[e + 8]]
+        val g1 = HEX[buf[e + 9]]
+        val g2 = HEX[buf[e + 10]]
+        val g3 = HEX[buf[e + 11]]
+        val w = (g0.toU64() << 12) | (g1.toU64() << 8) | (g2.toU64() << 4) | g3.toU64()
+        if ((g0 | g1 | g2 | g3) >= 16) {
+          rs = err(JE_ESCAPE)
+        } else if (w < 0xDC00 || w >= 0xE000) {
+          rs = err(JE_SURROGATE)
+        } else {
+          rd = dst + putUtf8(strs, dst, 0x10000 + ((u - 0xD800) << 10) + (w - 0xDC00))
+          rs = e + 12
+        }
+      }
+    } else {
+      rd = dst + putUtf8(strs, dst, u)
+      rs = e + 6
+    }
+  }
+  (rs, rd)
+}
+
 // Copies the string whose opening quote is at `p` of the document buf[0 .. len) to `strs`
 // at `o`, unescaped, as its length (U32 LE), its bytes and a 0. Returns the offset after
 // it, or an error: ESCAPE (the parse checks the escapes here, not in stage 1), SURROGATE
@@ -114,27 +159,21 @@ inline fun copyString(buf: &Bytes, len: U64, p: U64, strs: &mut Bytes, o: U64): 
         dst = dst + 1
         src = e + 2
       } else {
-        if ((HEX[buf[e + 2]] | HEX[buf[e + 3]] | HEX[buf[e + 4]] | HEX[buf[e + 5]]) >= 16) {
-          return err(JE_ESCAPE)
+        // this escape, then any that follow at once (a run of them, as in escaped text)
+        // without reloading the block
+        var at = e
+        var more = true
+        for (r in 0u64 until 32) {
+          if (!more) { break }
+          if (dst > room) { return err(JE_CAPACITY) }
+          if (at >= len || len - at <= 5) { return err(JE_ESCAPE) }
+          val (s2, d2) = uEscape(buf, len, at, strs, dst)
+          if (isError(s2)) { return s2 }
+          dst = d2
+          at = s2
+          more = at < len && buf[at] == BACKSLASH && buf[at + 1] == 117
         }
-        val u = hex4(buf, e + 2)
-        if (u >= 0xDC00 && u < 0xE000) { return err(JE_SURROGATE) }
-        if (u >= 0xD800 && u < 0xDC00) {
-          // a high surrogate: an escaped low one must follow, inside the document
-          if (e + 11 >= len || buf[e + 6] != BACKSLASH || buf[e + 7] != 117) {
-            return err(JE_SURROGATE)
-          }
-          if ((HEX[buf[e + 8]] | HEX[buf[e + 9]] | HEX[buf[e + 10]] | HEX[buf[e + 11]]) >= 16) {
-            return err(JE_ESCAPE)
-          }
-          val w = hex4(buf, e + 8)
-          if (w < 0xDC00 || w >= 0xE000) { return err(JE_SURROGATE) }
-          dst = dst + putUtf8(strs, dst, 0x10000 + ((u - 0xD800) << 10) + (w - 0xDC00))
-          src = e + 12
-        } else {
-          dst = dst + putUtf8(strs, dst, u)
-          src = e + 6
-        }
+        src = at
       }
     }
   }
