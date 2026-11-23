@@ -32,6 +32,8 @@ attributions (simdutf's UTF-8 tables, simdjson's stage 1 formulas).
 | file | what |
 |---|---|
 | `chars.clv` | constants, character tables (`TERM`, `HEX`), error codes |
+| `bits.clv` | trailing and leading zero counts by a de Bruijn multiply and table (the wasm build's) |
+| `target.clv` | what differs between targets: the bit counts (`ctz`/`clz` here; wasm/target.clv for wasm) |
 | `utf8.clv` | UTF-8 validation of 64-byte blocks (the simdutf lookup algorithm) |
 | `stage1.clv` | the block masks (structural, whitespace, quotes, escapes, inside of strings) and the index of token starts |
 | `grammar.clv` | literals and the number grammar, for the validator |
@@ -198,10 +200,11 @@ against a reference written byte by byte or straight from the definition.
 | `leading_digits_lowest` | bv | the digit scanner's SWAR flags (`notDigitsSwar`, which `leadingDigits` calls) have the same lowest flag as a per-byte test, so the count of leading digits is exact |
 | `unescape_filter` | bv | the unescaper's 8-byte fast path (`swarSpecial`, which `unescape` calls) never copies a block holding a control character, a quote or a backslash |
 | `hex_table`, `esc_table`, `term_table`, `short_esc_table` | decide | the character tables equal their definitions, every byte |
-| `prefix_xor` | tested | PMULL by all ones equals six shift-xors (a vector law: outside the kernel's fragment) |
+| `prefix_xor` | tested | stage 1's six shift-xors equal PMULL by all ones (a vector law: outside the kernel's fragment) |
 | `eight_digits` | tested | the SWAR eight-digit conversion is the decimal value (past the bit-blaster's 100,000 nodes) |
 | `escapes_fixed_point` | bv | simdjson's subtraction form gives exactly the escaped bytes and the carry: they satisfy E = ((bs & ~E) << 1) \| carry, the equation that decides E bit by bit, and the carry out is the top unescaped backslash |
 | `escapes_exact` | tested | the same against a byte-by-byte loop (that reference passes 8 GB when bit-blasted) |
+| `tz_debruijn`, `lz_debruijn` | tested | the wasm build's de Bruijn bit counts equal `ctz` and `clz` for every word, 0 included (the table lookup is outside the bit-blaster's fragment) |
 
 The tested laws run in the gate under `clever test`, 20,000 cases each
 (`tests/tested_laws.txt`). The UTF-8 validation, Eisel-Lemire, the exact path, Schubfach and the
@@ -221,9 +224,17 @@ These are notes for cleverlang; each one was worked around here, not patched the
 - **Tuples and loops are outside the kernel's fragment.** Laws had to be stated over words.
   A 64-step unrolled reference of the escape mask exhausted 8 GB in the bit-blaster; the
   mask's defining equation (a fixed point) proved in seconds.
-- **`@native` is reserved for std.** So there is no per-target stage 1. The wasm routes
-  run the same vector code: the LLVM route lowers `laneMask` and `clmulLo` lane by lane,
-  and `--direct` scalarizes the vectors.
+- **`@native` is reserved for std.** So a per-target stage 1 is a per-target package:
+  the wasm build's package is json/ with wasm/'s files in place of their namesakes
+  (`tools/wasm_pkg.sh`), and it carries every obligation json/ does (below, "Wasm").
+- **The LLVM wasm route's lowerings.** `lookup16` becomes a lane-by-lane loop through
+  memory (the C helper has no SIMD128 branch), `clmulLo` its 64-step reference loop, and
+  `ctz` and `clz` a six-step binary search (Clever's wasm legalization expands them before
+  clang sees them, though wasm has both instructions). clang's SLP and loop vectorizers
+  merge four 16-lane `i8x16.bitmask`es into one 64-lane mask that wasm32 lowers by 64
+  `extract_lane`s. Round 3 works around each: compares instead of lookups, six shifts
+  for the prefix xor, the de Bruijn count (which LLVM turns back into `i64.ctz`), and
+  `-fno-slp-vectorize -fno-vectorize` through `CLEVER_WASM_CFLAGS`.
 - **No `continue`.** A flag stands in for it.
 - **A `while` measure is not seen to decrease across an inner loop.** Stage 2's step
   counter (`for step in 0 until n + 1`) could become `while (i < n) decreases (n - i)`
@@ -240,7 +251,22 @@ These are notes for cleverlang; each one was worked around here, not patched the
 
 Both routes are built with every obligation required (`tools/build_wasm.sh`). The modules
 import nothing. The gate runs every differential input through both under
-`node --no-maglev` (parse, validate, write) and requires the model's answer. They are slow,
-because stage 1 is vector code. On twitter, validate runs at 0.14 GB/s by the LLVM route and
-0.31 GB/s by `--direct`, while V8's `JSON.parse` does 1.15 GB/s. BENCHMARKS.md has the
-measurements. A target-specific stage 1 needs `@native`, which is reserved for std.
+`node --no-maglev` (parse, validate, write) and requires the model's answer.
+
+- **The LLVM route (`clever_json.simd.wasm`)** builds the wasm package: json/ with
+  wasm/'s files in place of their namesakes (`tools/wasm_pkg.sh`). wasm/stage1.clv
+  classifies by byte compares instead of `lookup16` and tests any lane before the rare
+  bitmasks; wasm/utf8.clv validates UTF-8 by compares (the range check that came before
+  the lookup algorithm: a continuation byte exactly where a lead requires one, and the
+  leads and second bytes that are never valid); wasm/target.clv counts bits by bits.clv's
+  de Bruijn forms. Everything else is json/'s. The gate proves the wasm package's
+  `@noabort` obligations as json/'s (`tests/noabort.expect`) and finds no trap site in it,
+  and the laws tz_debruijn and lz_debruijn (tested) and prefix_xor (tested) tie its
+  replacements to json/'s. Its clang flags turn off the SLP and loop vectorizers
+  ("What the compiler taught us").
+- **The `--direct` route (`clever_json.wasm`)** builds json/ itself. It scalarizes every
+  vector, so it stays at 0.2 to 0.3 GB/s; a word-at-a-time stage 1 and string copy would
+  be a third package.
+
+BENCHMARKS.md ("WebAssembly") has the measurements: the SIMD128 module parses twitter at
+1.61 GB/s (yyjson's emscripten build: 1.67) and canada at 0.69 (yyjson: 1.54).

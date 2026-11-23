@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""BENCHMARKS.md's Round 1 -> Round 2 tables from two bench/run.py results of one session.
+"""BENCHMARKS.md's round-to-round tables from two bench/run.py results of one session.
 
-  bench/compare.py bench/results/ROUND1.json bench/results/ROUND2.json
+  bench/compare.py bench/results/OLD.json bench/results/NEW.json [OLD_ROUND NEW_ROUND]
+
+(the round numbers default to 1 and 2)
 
 For each row: Clever's GB/s in both, Round 2's time over Round 1's (below 1: faster now),
 and Clever's time over simdjson's and yyjson's in both runs (each run's own reference
@@ -29,15 +31,16 @@ def tally(r):
 def main(argv):
     a = json.load(open(argv[1]))
     b = json.load(open(argv[2]))
+    ra, rb = (argv[3], argv[4]) if len(argv) > 4 else ("1", "2")
     rows_a = {(x["file"], x["op"]): x for x in a["rows"]}
     out = []
     p = out.append
-    p("Round 1 (`%s`) and Round 2 (`%s`), timed one after the other: load average %.1f to"
-      " %.1f and %.1f to %.1f." % (a.get("label") or a.get("cbench"), b.get("label") or b.get("cbench"),
+    p("Round %s (`%s`) and Round %s (`%s`), timed one after the other: load average %.1f to"
+      " %.1f and %.1f to %.1f." % (ra, a.get("label") or a.get("cbench"), rb, b.get("label") or b.get("cbench"),
                                     a["load_start"], a["load_end"], b["load_start"], b["load_end"]))
     p("")
-    p("| file | op | Round 1 GB/s | Round 2 GB/s | R2 / R1 time | vs simdjson R1 | vs simdjson R2"
-      " | vs yyjson R1 | vs yyjson R2 |")
+    p(("| file | op | Round {a} GB/s | Round {b} GB/s | R{b} / R{a} time | vs simdjson R{a} | vs simdjson R{b}"
+       " | vs yyjson R{a} | vs yyjson R{b} |").format(a=ra, b=rb))
     p("|---|---|---|---|---|---|---|---|---|")
     for op in ["parse", "validate", "minify", "roundtrip"]:
         for x in b["rows"]:
@@ -55,7 +58,7 @@ def main(argv):
             p("| " + " | ".join(cells) + " |")
     p("")
     ta, tb = tally(a), tally(b)
-    p("| against | Round 1 faster / tie / slower | Round 2 faster / tie / slower |")
+    p("| against | Round %s faster / tie / slower | Round %s faster / tie / slower |" % (ra, rb))
     p("|---|---|---|")
     for lib in LIBS:
         p("| %s | %d / %d / %d | %d / %d / %d |" % ((lib,) + tuple(ta[lib]) + tuple(tb[lib])))
