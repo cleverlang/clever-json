@@ -78,7 +78,7 @@ inline fun putUtf8(strs: &mut Bytes, d: U64, cp: U64): U64 {
 inline fun uEscape(buf: &Bytes, len: U64, e: U64, strs: &mut Bytes, dst: U64): (U64, U64) {
   var rs = err(JE_ESCAPE)
   var rd = dst
-  if (e < len && len - e > 5 && buf.len >= len + 64) {
+  if (e < len && len - e > 5 && buf.len >= 64 && buf.len - 64 >= len) {
     val h0 = HEX[buf[e + 2]]
     val h1 = HEX[buf[e + 3]]
     val h2 = HEX[buf[e + 4]]

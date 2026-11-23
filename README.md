@@ -28,6 +28,10 @@ Clever's own emitter.
   simdjson, yyjson, serde_json and sonic-rs agree with the model on the same inputs, except
   for their own documented limits.
 - **Speed.** BENCHMARKS.md has every row against all four libraries, wins and losses.
+  Against serde_json Clever is faster on 17 of 18 rows (one tie). Against sonic-rs it is faster on 13 of
+  18. It ties or beats simdjson on minify and validate. **It still loses to simdjson and
+  yyjson on parse (1.1x to 1.6x their time) and to yyjson on most roundtrips.** In wasm it
+  is 6 to 12 times slower than yyjson's emscripten build.
 
 ## Layout
 
