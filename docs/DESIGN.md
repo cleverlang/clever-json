@@ -57,7 +57,7 @@ each has an export, so the C caller and the wasm caller never compute them by ha
 | buffer | type | size | used by |
 |---|---|---|---|
 | `idx` | `U32` | len + 320 | validate, parse |
-| `stack` | `U64` | 2048 | validate, parse |
+| `stack` | `U64` | 2176 (2 per level of nesting, then the exact path's 128-word big integers) | validate, parse, write |
 | `tape` | `U64` | 2 len + 4 | parse |
 | `strs` | `U8` | 2 len + 64 | parse |
 | padding after the input | `U8` | 64 | parse (`buf.len >= len + 64`, like simdjson's `padded_string`) |
@@ -180,15 +180,17 @@ against a reference written byte by byte or straight from the definition.
 | `size_not_error` | bv | no size below 2^63 reads as an error |
 | `word_fields` | bv | a tape word gives back its kind and payload |
 | `limb_in_range` | bv | the big integers' limb index stays inside the workspace |
-| `leading_digits_lowest` | bv | the digit scanner's SWAR flags have the same lowest flag as a per-byte test, so the count of leading digits is exact |
-| `unescape_filter` | bv | the unescaper's 8-byte fast path never copies a block holding a control character, a quote or a backslash |
+| `leading_digits_lowest` | bv | the digit scanner's SWAR flags (`notDigitsSwar`, which `leadingDigits` calls) have the same lowest flag as a per-byte test, so the count of leading digits is exact |
+| `unescape_filter` | bv | the unescaper's 8-byte fast path (`swarSpecial`, which `unescape` calls) never copies a block holding a control character, a quote or a backslash |
 | `hex_table`, `esc_table`, `term_table`, `short_esc_table` | decide | the character tables equal their definitions, every byte |
 | `prefix_xor` | tested | PMULL by all ones equals six shift-xors (a vector law: outside the kernel's fragment) |
 | `eight_digits` | tested | the SWAR eight-digit conversion is the decimal value (past the bit-blaster's 100,000 nodes) |
-| `escapes_exact` | tested | simdjson's subtraction form gives exactly the escaped bytes and the carry (the 64-step reference passes 8 GB when bit-blasted) |
+| `escapes_fixed_point` | bv | simdjson's subtraction form gives exactly the escaped bytes and the carry: they satisfy E = ((bs & ~E) << 1) \| carry, the equation that decides E bit by bit, and the carry out is the top unescaped backslash |
+| `escapes_exact` | tested | the same against a byte-by-byte loop (that reference passes 8 GB when bit-blasted) |
 
 The tested laws run in the gate under `clever test`, 20,000 cases each
-(`tests/tested_laws.txt`). Correctness overall rests on tests, listed in README.md
+(`tests/tested_laws.txt`). The UTF-8 validation, Eisel-Lemire, the exact path, Schubfach and the
+grammar are not proven. Correctness overall rests on tests, listed in README.md
 ("Tests"). These are the independent model (`tests/model.py`), JSONTestSuite, the four
 reference libraries, both wasm routes and ASan/UBSan. Nothing about stage 1's masks or the
 grammar is proven: they are tested against the model on every input.
@@ -202,7 +204,8 @@ These are notes for cleverlang; each one was worked around here, not patched the
 - **`!=` and `|` give no bounds.** `len - p == 5` needed to be written `<= 5`, and a limb
   index `(x & 64) | i` needed to be `(x & 64) + i`.
 - **Tuples and loops are outside the kernel's fragment.** Laws had to be stated over words.
-  A 64-step unrolled reference of the escape mask exhausted 8 GB in the bit-blaster.
+  A 64-step unrolled reference of the escape mask exhausted 8 GB in the bit-blaster; the
+  mask's defining equation (a fixed point) proved in seconds.
 - **`@native` is reserved for std.** So there is no per-target stage 1. The wasm routes
   run the same vector code: the LLVM route lowers `laneMask` and `clmulLo` lane by lane,
   and `--direct` scalarizes the vectors.

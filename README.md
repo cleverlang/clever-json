@@ -20,18 +20,21 @@ Clever's own emitter.
   comparison when the 19-digit truncation is not enough. Doubles are written back as the
   shortest text that reads back exactly (Schubfach). The writer's output is Python's
   `json.dumps(v, separators=(',', ':'), ensure_ascii=False)` byte for byte.
-- **Proven laws.** 10 laws are proven by the Clever kernel with the standard axioms only:
-  the SWAR digit scanner, the unescaper's fast-path filter, the character tables, the
-  result encoding and the tape words. 3 more are tested. docs/DESIGN.md lists them.
+- **Proven laws.** 11 laws are proven by the Clever kernel with the standard axioms only.
+  They cover stage 1's escaped-character mask, the SWAR digit scanner, the unescaper's
+  fast-path filter, the character tables, the result encoding and the tape words. 3 more
+  are tested. The UTF-8 validation, the number conversions and the grammar are tested, not
+  proven. docs/DESIGN.md lists them.
 - **Tested against everyone.** An independent model (tests/model.py) is checked on 210,000
   generated and corpus inputs, natively, under ASan/UBSan and through both wasm routes.
-  simdjson, yyjson, serde_json and sonic-rs agree with the model on the same inputs, except
-  for their own documented limits.
+  simdjson, yyjson, serde_json and sonic-rs run on the same inputs. Every difference from
+  the model must be classified, and an unclassified one fails the run.
 - **Speed.** BENCHMARKS.md has every row against all four libraries, wins and losses.
-  Against serde_json Clever is faster on 17 of 18 rows (one tie). Against sonic-rs it is faster on 13 of
-  18. It ties or beats simdjson on minify and validate. **It still loses to simdjson and
-  yyjson on parse (1.1x to 1.6x their time) and to yyjson on most roundtrips.** In wasm it
-  is 6 to 12 times slower than yyjson's emscripten build.
+  Against serde_json Clever is faster on 17 of 18 rows (one tie), and against sonic-rs on
+  13 of 18. It ties or beats simdjson on minify and on validate, though the validate rows
+  compare against simdjson's full DOM parse. **It loses to simdjson on parse (1.16x to
+  1.43x its time), to yyjson on parse and roundtrip on five of six files, and in wasm runs 6
+  to 12 times slower than yyjson's emscripten build.**
 
 ## Layout
 
@@ -131,8 +134,8 @@ BENCHMARKS.md has the numbers and docs/DESIGN.md the reason.
    must equal the model's. Every value of every valid input must be found again by its JSON
    Pointer, and string bodies and numbers go through the standalone exports. All of this
    runs at -O2 and under ASan/UBSan, every input ending at an inaccessible page. The four
-   reference libraries are compared with the model, and each difference must be one of
-   their documented limits (tests/difftest.py lists the classes).
+   reference libraries are compared with the model, and every difference must be
+   classified (tests/difftest.py lists the documented classes).
 4. **Wasm.** Both routes on the same inputs, under `node --no-maglev`.
 5. **dist/.** It is current, and it builds with `-Wall -Werror`.
 

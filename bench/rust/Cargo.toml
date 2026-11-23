@@ -15,6 +15,7 @@ lto = "fat"
 codegen-units = 1
 
 [features]
-# serde_json's correctly rounded float parsing (its documented option); the differential
-# tests use it, the benchmark measures the default
+# serde_json's float_roundtrip (its Cargo.toml: "Use sufficient precision when parsing fixed
+# precision floats from JSON to ensure that they maintain accuracy when round-tripped
+# through JSON"); the differential tests use it, the benchmark measures the default
 exact = ["serde_json/float_roundtrip"]

@@ -19,8 +19,8 @@ package json
 // bounds: D < 10^769 < 2^2555, and wherever the comparison is reached v is within a factor
 // 2 of a double, so both sides stay below 2^2560 times the scaling 2^|k - j| that keeps
 // them integers, at most 2^3300 in all (docs/DESIGN.md); 64 limbs are 4096 bits. A product
-// that would not fit sets the overflow flag and the answer is b (never seen: the gate's
-// fuzzing counts it).
+// that would not fit makes the answer b; by the bound above it cannot happen, and no test
+// input reaches it.
 
 const BIG: U64 = 64
 const MAX_DIGITS: U64 = 769
@@ -119,8 +119,11 @@ fun bigMulPow5(ws: &mut Slice<U64>, x: U64, n0: U64, k: U64): U64 {
 // The significand digits of the number text buf[p .. e): (the first 19 of them as an
 // integer, their count L counted from the first nonzero digit, the number of digits after
 // the point F, whether a nonzero digit comes after the first 19, the exponent X saturated at
-// 1000000 either way as XBIAS + X). `intEnd` and `fracEnd` are numberEnd's.
-const XBIAS: U64 = 0x1_0000_0000
+// XMAX = 2^32 either way, as XBIAS + X). `intEnd` and `fracEnd` are numberEnd's. The
+// saturation changes no result: a text has fewer than 2^31 digits, so an exponent beyond
+// 2^32 puts every nonzero significand beyond 10^400 or below 10^-400 either way.
+const XMAX: U64 = 0x1_0000_0000
+const XBIAS: U64 = 0x100_0000_0000
 
 fun digitsOf(buf: &Bytes, p: U64, e: U64, intEnd: U64, fracEnd: U64): (U64, U64, U64, Bool, U64) {
   var w = 0u64
@@ -156,9 +159,9 @@ fun digitsOf(buf: &Bytes, p: U64, e: U64, intEnd: U64, fracEnd: U64): (U64, U64,
     }
     for (j in 0u64 until e - r) {
       val c = buf[r + j]
-      if (x < 1000000) { x = x * 10 + (c -% 48).toU64() }
+      if (x < XMAX) { x = x * 10 + (c -% 48).toU64() }
     }
-    if (x > 1000000) { x = 1000000 }
+    if (x > XMAX) { x = XMAX }
   }
   (w, l, f, dropped, if (xneg) { XBIAS -% x } else { XBIAS +% x })
 }
@@ -208,7 +211,7 @@ fun exactDouble(buf: &Bytes, p: U64, e: U64, intEnd: U64, fracEnd: U64, ws: &mut
   if (l == 0) { return (sign, true) }
   // what digitsOf guarantees, restated for the checks (never taken)
   if (e >= 0x1_0000_0000 || l > e || f > e || w >= 10_000_000_000_000_000_000u64
-      || xb > XBIAS + 1000000 || xb < XBIAS - 1000000) {
+      || xb > XBIAS + XMAX || xb < XBIAS - XMAX) {
     return (sign, true)
   }
   // q = X - F + (L - 19 dropped digits), clamped to +-2000000 (beyond +-400 every value

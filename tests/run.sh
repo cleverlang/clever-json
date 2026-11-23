@@ -57,6 +57,7 @@ sites=$(tools/heavy.sh python3 tools/sites.py json/json.clv 2>&1 | grep -c '^jso
 wsites=$(tools/heavy.sh python3 tools/sites.py json/json.clv --target wasm 2>&1 | grep -c '^json/' || true)
 [[ $wsites == 0 ]] || { python3 tools/sites.py json/json.clv --target wasm; fail "trap sites left (wasm)"; }
 [[ $(grep -v '^ \*' out/c/clever_json.c | grep -c '__builtin_trap()' || true) == 0 ]] || fail "a trap call in the emitted C"
+grep -nE '\bunsafe\b' json/*.clv | grep -vE '^[^:]+:[0-9]+:\s*//' && fail "unsafe in json/"
 echo "   $laws laws proven$([[ $tested != 0 ]] && echo ", $tested tested"); $(grep -c . tests/noabort.expect) exports @noabort(strict); no trap site"
 
 step "JSONTestSuite"

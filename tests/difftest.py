@@ -14,14 +14,22 @@ Checks, per input:
     private inbox outside the repository (findings in other projects are never committed)
     and the run fails.
 
-Documented classes (see tests/policy.md for the measurements):
-  simdjson-bigint    simdjson rejects an integer beyond 64 bits (its BIGINT_ERROR)
-  simdjson-bom       simdjson skips a UTF-8 BOM (clever-json rejects it, RFC 8259 §8.1)
-  simdjson-depth     simdjson's max_depth 1024 counts the innermost scalar as a level
-  yyjson-depth       yyjson has no nesting limit (clever-json: 1024, as simdjson)
-  serde-depth        serde_json's recursion limit (depth 128 and more rejected)
-  serde-negzero      serde_json reads the integer `-0` as the double -0.0
-  sonic-depth        sonic-rs's recursion limit (depth 255 and more rejected)
+Documented classes, each the library's own stated behavior (the line that states it):
+  simdjson-bigint    simdjson rejects an integer beyond 64 bits: BIGINT_ERROR, "The integer
+                     value exceeds 64 bits" (include/simdjson/error.h)
+  simdjson-bom       the DOM parser skips a UTF-8 BOM: "If there is a UTF-8 BOM, the parser
+                     skips it" (include/simdjson/dom/parser.h); clever-json rejects it
+  simdjson-depth     simdjson's max_depth, DEFAULT_MAX_DEPTH = 1024 (include/simdjson/base.h),
+                     counts the innermost value as a level (1024 arrays around a scalar are
+                     rejected, around an empty array accepted; the same for objects)
+  yyjson-depth       yyjson reads with fixed-size stack memory and no nesting limit
+                     (doc/API.md, "Stack Memory Usage"); clever-json stops at 1024
+  serde-depth        serde_json's recursion limit, remaining_depth 128 (src/de.rs; lifted
+                     only by disable_recursion_limit and the unbounded_depth feature)
+  serde-negzero      serde_json reads the integer `-0` as the double -0.0: "Convert into a
+                     float if we underflow, or on `-0`" (src/de.rs, parse_number)
+  sonic-depth        sonic-rs's recursion limit, MAX_ALLOWED_DEPTH = u8::MAX (src/parser.rs)
+Other explanations, if any, are loaded at run time from outside the repository.
 """
 import argparse
 import hashlib
@@ -40,6 +48,8 @@ sys.path.insert(0, HERE)
 import model  # noqa: E402
 
 sys.setrecursionlimit(20000)
+if hasattr(sys, "set_int_max_str_digits"):
+    sys.set_int_max_str_digits(0)
 INBOX = os.path.expanduser("~/.clever-security-inbox")
 
 
@@ -64,7 +74,7 @@ class Gen:
         for _ in range(r.choice([0, 1, 3, 8, 20, 40, 90])):
             k = r.random()
             if k < 0.55:
-                out.append(r.choice("abcdefghijklmnopqrstuvwxyzABCDEFXYZ0123456789 _-.,:;[]{}"))
+                out.append(r.choice("abcdefghijklmnopqrstuvwxyzABCDEFXYZ0123456789 _-.,:;[]{}~/"))
             elif k < 0.65:
                 out.append("\\" + r.choice('"\\/bfnrt'))
             elif k < 0.72:
@@ -226,6 +236,23 @@ def inputs(n, seed):
     # number arrays
     for k in range(60):
         out.append(("numbers", ("[" + ",".join(g.number() for _ in range(200)) + "]").encode()))
+    # numbers whose exponent makes up for their length: more digits than any saturation
+    # bound of the exponent, and halfway points carried past the 769 digits the exact path
+    # compares (an exact tie, and a tie broken by a nonzero digit far out)
+    for k in [30, 800, 5000, 200000, 1500000]:
+        z = "0" * k
+        out.append(("longnum", ("[0.%s1e%d]" % (z, k + 1)).encode()))
+        out.append(("longnum", ("[1%se-%d]" % (z, k)).encode()))
+        out.append(("longnum", ("[-0.%s25e%d]" % (z, k + 1)).encode()))
+    for k in range(40):
+        h = halfway(g.r)
+        if "." not in h:
+            h += ".0"
+        out.append(("tie-sticky", ("[%s%s1]" % (h, "0" * g.r.choice([800, 2000, 10000]))).encode()))
+        out.append(("tie-exact", ("[%s%s]" % (h, "0" * 900)).encode()))
+    # RFC 6901 §5's example: keys with "/", "~", "%", "^", "|", "\\", '"', " " and ""
+    out.append(("rfc6901", b'{"foo": ["bar", "baz"], "": 0, "a/b": 1, "c%d": 2, "e^f": 3, '
+                b'"g|h": 4, "i\\\\j": 5, "k\\"l": 6, " ": 7, "m~n": 8, "~0~1/": 9}'))
     # random doubles by their bits, as Python's repr writes them (which is what the writer
     # must give back, the shortest digits)
     for k in range(30):

@@ -3,6 +3,17 @@ package json
 // The standalone string and number parsers, for callers that hold one JSON string or number
 // rather than a document.
 
+// Has the 8-byte word x a byte below 0x20, '"' or '\\'? (exact when no byte has its top bit
+// set: law `unescape_filter`)
+inline fun swarSpecial(x: U64): Bool {
+  val lt = (x -% 0x2020_2020_2020_2020u64) & ~x
+  val q = x ^ 0x2222_2222_2222_2222u64
+  val qz = (q -% 0x0101_0101_0101_0101u64) & ~q
+  val b = x ^ 0x5C5C_5C5C_5C5C_5C5Cu64
+  val bz = (b -% 0x0101_0101_0101_0101u64) & ~b
+  ((lt | qz | bz) & 0x8080_8080_8080_8080u64) != 0u64
+}
+
 // Is c a UTF-8 continuation byte?
 inline fun cont(c: U8): Bool = (c & 0xC0) == 0x80
 
@@ -25,15 +36,9 @@ fun unescape(src: &Bytes, dst: &mut Bytes): U64 {
     var fast = false
     if (n - i >= 8 && dst.len - o >= 8) {
       val x = src.loadLe64(i)
-      val high = x & 0x8080_8080_8080_8080u64
-      // a byte below 0x20, '"' or '\' (SWAR tests: no false negative; a false positive only
-      // sends the block to the byte path)
-      val lt = (x -% 0x2020_2020_2020_2020u64) & ~x
-      val q = x ^ 0x2222_2222_2222_2222u64
-      val qz = (q -% 0x0101_0101_0101_0101u64) & ~q
-      val b = x ^ 0x5C5C_5C5C_5C5C_5C5Cu64
-      val bz = (b -% 0x0101_0101_0101_0101u64) & ~b
-      if (((lt | qz | bz) & 0x8080_8080_8080_8080u64) == 0 && high == 0) {
+      // a block of ASCII with no byte below 0x20, '"' or '\\' (law `unescape_filter`: the
+      // SWAR test misses none; a false alarm only sends the block to the byte path)
+      if ((x & 0x8080_8080_8080_8080u64) == 0 && !swarSpecial(x)) {
         dst.storeLe64(o, x)
         i = i + 8
         o = o + 8

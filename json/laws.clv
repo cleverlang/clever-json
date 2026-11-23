@@ -52,8 +52,6 @@ inline fun notDigitByte(x: U64, i: U64): U64 {
 fun notDigitsRef(x: U64): U64 =
   notDigitByte(x, 0) | notDigitByte(x, 1) | notDigitByte(x, 2) | notDigitByte(x, 3)
   | notDigitByte(x, 4) | notDigitByte(x, 5) | notDigitByte(x, 6) | notDigitByte(x, 7)
-fun notDigitsSwar(x: U64): U64 =
-  ((x +% 0x4646_4646_4646_4646u64) | (x -% 0x3030_3030_3030_3030u64)) & 0x8080_8080_8080_8080u64
 
 // `leadingDigits` takes the lowest flag of the SWAR form: it is the lowest flag of the
 // per-byte reference (a borrow or a carry only crosses into a byte above one that is not a
@@ -85,14 +83,6 @@ inline fun specialByte(x: U64, i: U64): Bool {
 fun anySpecialRef(x: U64): Bool =
   specialByte(x, 0) || specialByte(x, 1) || specialByte(x, 2) || specialByte(x, 3)
   || specialByte(x, 4) || specialByte(x, 5) || specialByte(x, 6) || specialByte(x, 7)
-fun swarSpecial(x: U64): Bool {
-  val lt = (x -% 0x2020_2020_2020_2020u64) & ~x
-  val q = x ^ 0x2222_2222_2222_2222u64
-  val qz = (q -% 0x0101_0101_0101_0101u64) & ~q
-  val b = x ^ 0x5C5C_5C5C_5C5C_5C5Cu64
-  val bz = (b -% 0x0101_0101_0101_0101u64) & ~b
-  ((lt | qz | bz) & 0x8080_8080_8080_8080u64) != 0u64
-}
 // the unescaper's 8-byte fast path never copies a block of ASCII that holds a control
 // character, a quote or a backslash
 law unescape_filter(x: U64): (x & 0x8080_8080_8080_8080u64) != 0u64 || !anySpecialRef(x) || swarSpecial(x)
@@ -171,7 +161,17 @@ fun escapesRef(bs: U64, carry: U64): U128 {
 }
 
 // stage 1's subtraction form (simdjson's) finds exactly those, and the carry into the next
-// block is the pending escape. (Tested: the bit-blasted reference passes 8 GB.)
+// block is the pending escape. (Tested against the byte-by-byte reference.)
 law escapes_exact(bs: U64, carry: U64): carry > 1u64
   || (escapedOf(bs, carry).toU128() == (escapesRef(bs, carry) >> 1u128)
       && escCarryOf(bs, carry).toU128() == (escapesRef(bs, carry) & 1u128))
+
+// The same, proven: the escaped bytes E are exactly the fixed point E = (B << 1) | carry,
+// where B = bs & ~E are the backslashes that are not escaped themselves (byte i is escaped
+// iff byte i - 1 is such a backslash, or i = 0 and the carry is set). That equation decides
+// E bit by bit from bit 0, so it has one solution; the formula satisfies it, and its carry
+// out is B's top bit.
+law escapes_fixed_point(bs: U64, carry: U64): carry > 1u64
+  || (escapedOf(bs, carry) == (((bs & ~escapedOf(bs, carry)) << 1) | carry)
+      && escCarryOf(bs, carry) == ((bs & ~escapedOf(bs, carry)) >> 63))
+  proof by bv

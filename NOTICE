@@ -38,6 +38,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+3. The serializer's double printing (json/write.clv) follows cleverlang std/floattext:
+   `schubfach` is its ftSchubfach64 (Raffaello Giulietti, "The Schubfach way to render
+   doubles", 2021), `digits8` its ftDigits8, and the table SCH_G its FT_G (regenerated here
+   by tools/gen_tables.py and checked equal). Eisel-Lemire (json/number.clv): Daniel Lemire,
+   "Number Parsing at a Gigabyte per Second", Software: Practice and Experience 51(8), 2021.
+
 yyjson, serde_json, sonic-rs and simdjson are used as test references and benchmark
 baselines only (deps/, not vendored); no code of theirs is part of clever-json.
 JSONTestSuite (tests/suite) is vendored under its MIT license (tests/suite/LICENSE).

@@ -18,10 +18,12 @@ inline fun tok(inp: &Bytes, idx: &Slice<U32>, n: U64, i: U64): U8 =
 // before the first that is not. A byte b is not a digit when b - 0x30 borrows or b + 0x46
 // carries into its top bit; a borrow or carry only crosses into higher bytes from a byte
 // that is not a digit, so every byte below the first non-digit is read correctly.
-inline fun leadingDigits(x: U64): U64 {
-  val notDigit = (x +% 0x4646_4646_4646_4646u64) | (x -% 0x3030_3030_3030_3030u64)
-  ctz(notDigit & 0x8080_8080_8080_8080u64) / 8
-}
+inline fun leadingDigits(x: U64): U64 = ctz(notDigitsSwar(x)) / 8
+
+// the flags (0x80) of the bytes of x that are not digits, exact up to and including the
+// lowest such byte (law `leading_digits_lowest`)
+inline fun notDigitsSwar(x: U64): U64 =
+  ((x +% 0x4646_4646_4646_4646u64) | (x -% 0x3030_3030_3030_3030u64)) & 0x8080_8080_8080_8080u64
 
 // The end of the run of digits at `p` (at most the length).
 fun digitsEnd(inp: &Bytes, p0: U64): U64 {
