@@ -1,0 +1,416 @@
+package json
+
+// The serializer: a tape (strings.clv has the format) back to minified JSON text.
+//
+// Strings are escaped as RFC 8259 §7 requires and no more: `"` and `\` with a backslash,
+// the control characters as \b \f \n \r \t or \u00XX; every other byte (UTF-8, `/`, DEL)
+// as it is. Integers in decimal. Doubles as the shortest digits that read back to the same
+// double, the closest of them, a tie to the even one (Schubfach: Giulietti, "The Schubfach
+// way to render doubles", 2021), laid out exactly as Python's `repr` lays them out:
+// positional for decimal exponents -4 .. 15 with ".0" after an integral value, else
+// d.ddde+XX with at least two exponent digits; -0.0 is "-0.0". So a double reads back as a
+// double, and Python is an independent oracle for every one (tests/difftest.py).
+//
+// The tape is the caller's, so the writer trusts nothing in it: every index is checked,
+// every link between an open and its close, and a tape that this library could not have
+// written is the error TAPE. `out` needs clever_json_write_size(len) bytes for a tape
+// parsed from len bytes (a double may need 5 times its text: `1e20,` is 24 bytes written),
+// and a short `out` is the error CAPACITY, never a write past it.
+
+// a tape that clever_json_parse did not write
+const JE_TAPE: U64 = 14
+
+// ---- Schubfach ----------------------------------------------------------------------------
+
+// the 126-bit g = g1 2^63 + g0 times cp, scaled and rounded to odd (Schubfach §9.8.3)
+inline fun schRop(g1: U64, g0: U64, cp: U64): U64 {
+  val x1 = mulHi(g0, cp)
+  val y0 = g1 *% cp
+  val y1 = mulHi(g1, cp)
+  val z = (y0 >> 1) +% x1
+  val vbp = y1 +% (z >> 63)
+  vbp | (((z & 0x7fff_ffff_ffff_ffffu64) +% 0x7fff_ffff_ffff_ffffu64) >> 63)
+}
+
+// The shortest decimal s 10^k of the positive double c 2^q (c < 2^53; c >= 2^52 unless
+// q = -1074; c >= 3 when q = -1074), the closest such, a tie to the even s: (s, k + 400).
+// The arithmetic is Schubfach's; every intermediate is below 2^63 (c < 2^53 and the
+// products are scaled to 64 bits), so the adds never wrap, and the table index is in range
+// for every q (tools/gen_tables.py checks the exponent formulas for all of them).
+fun schubfach(q: I64, c: U64): (U64, U64) {
+  val out = c & 1u64
+  val cb = c << 2
+  val cbr = cb +% 2u64
+  val regular = c != 0x10_0000_0000_0000u64 || q == -1074i64
+  val cbl = if (regular) { cb -% 2u64 } else { cb -% 1u64 }
+  val k = if (regular) { (q *% 661971961083i64) >> 41 }
+          else { (q *% 661971961083i64 -% 274743187321i64) >> 41 }
+  val h = (q +% (((0i64 -% k) *% 913124641741i64) >> 38) +% 2i64).truncU64() & 63
+  val i0 = (2i64 *% (k +% 324i64)).truncU64()
+  val i = if (i0 > 1232) { 1232u64 } else { i0 }
+  val g1 = SCH_G[i]
+  val g0 = SCH_G[i + 1]
+  val vb = schRop(g1, g0, cb << h)
+  val vbl = schRop(g1, g0, cbl << h)
+  val vbr = schRop(g1, g0, cbr << h)
+  val s = vb >> 2
+  val kb = (k +% 400i64).truncU64()
+  if (s >= 10u64) {
+    // one digit fewer: floor(s / 10) * 10 and the next multiple of 10
+    val sp10 = 10u64 *% mulHi(s, 1844674407370955168u64)
+    val tp10 = sp10 +% 10u64
+    val upin = vbl +% out <= sp10 << 2
+    val wpin = (tp10 << 2) +% out <= vbr
+    if (upin != wpin) { return (if (upin) { sp10 } else { tp10 }, kb) }
+  }
+  val t = s +% 1u64
+  val uin = vbl +% out <= s << 2
+  val win = (t << 2) +% out <= vbr
+  if (uin != win) { return (if (uin) { s } else { t }, kb) }
+  val mid = (s +% t) << 1
+  (if (vb < mid || (vb == mid && (s & 1u64) == 0u64)) { s } else { t }, kb)
+}
+
+// ---- digits -------------------------------------------------------------------------------
+
+// The decimal digits of x into `d` (a 32-byte array) at its end: (the offset of the first,
+// the count, at most 20).
+inline fun decDigits(d: &mut Array<U8, 32>, x0: U64): (U64, U64) {
+  var x = x0
+  var n = 0u64
+  for (k in 0u64 until 20) {
+    d[(31 -% k) & 31] = (x % 10).truncU8() +% 48
+    x = x / 10
+    n = k +% 1
+    if (x == 0) { break }
+  }
+  ((32 -% n) & 31, n & 31)
+}
+
+// Writes the number `x` (an I64 when `signed`) at the start of `v`, a 64-byte view: the
+// count (at most 21).
+fun writeInt(v: &mut Bytes, x: U64, signed: Bool): U64 {
+  if (v.len < 64) { return 0 }
+  var p = 0u64
+  var u = x
+  if (signed && (x >> 63) == 1) {
+    v[0] = 45
+    p = 1
+    u = 0u64 -% x
+  }
+  var d: Array<U8, 32> = [0u8; 32]
+  val (at, n) = decDigits(d, u)
+  for (j in 0u64 until n) {
+    v[(p +% j) & 63] = d[(at +% j) & 31]
+  }
+  p +% n
+}
+
+// Writes the double with bits `b` (finite) at the start of `v`, a 64-byte view, as Python's
+// repr writes it: the count (at most 25). Offsets are taken modulo 64 and their
+// arithmetic wraps, which changes nothing (they stay below 32) and leaves no check.
+fun writeDouble(v: &mut Bytes, b: U64): U64 {
+  if (v.len < 64) { return 0 }
+  var p = 0u64
+  if ((b >> 63) == 1) {
+    v[0] = 45
+    p = 1
+  }
+  val be = (b >> 52) & 0x7FF
+  val frac = b & 0xF_FFFF_FFFF_FFFFu64
+  if (be == 0 && frac == 0) {
+    v[p & 63] = 48
+    v[(p +% 1) & 63] = 46
+    v[(p +% 2) & 63] = 48
+    return p +% 3
+  }
+  // c 2^q; the two smallest subnormals, which Schubfach does not take, are 5e-324 and 1e-323
+  var s = 0u64
+  var kb = 0u64
+  if (be == 0 && frac < 3) {
+    s = if (frac == 1) { 5u64 } else { 1u64 }
+    kb = if (frac == 1) { 400u64 -% 324 } else { 400u64 -% 323 }
+  } else {
+    val c = if (be == 0) { frac } else { frac | 0x10_0000_0000_0000u64 }
+    val q = if (be == 0) { -1074i64 } else { be.truncI64() -% 1075i64 }
+    val (s1, k1) = schubfach(q, c)
+    s = s1
+    kb = k1 & 1023
+  }
+  // without trailing zeros (s < 10^17)
+  for (r in 0u64 until 17) {
+    if (s == 0 || s % 10 != 0) { break }
+    s = s / 10
+    kb = kb +% 1
+  }
+  var d: Array<U8, 32> = [0u8; 32]
+  val (at, nd) = decDigits(d, s)
+  // value = 0.D * 10^pt (pt = k + nd), so Python's exponent is pt - 1; ptb = pt + 400
+  val ptb = kb +% nd
+  // Python is positional for -4 <= pt - 1 < 16, i.e. -3 <= pt <= 16
+  if (ptb >= 397 && ptb <= 416) {
+    if (ptb <= 400) {
+      // 0.000ddd
+      v[p & 63] = 48
+      v[(p +% 1) & 63] = 46
+      p = p +% 2
+      for (z in 0u64 until 400 -% ptb) {
+        v[(p +% z) & 63] = 48
+      }
+      p = p +% (400 -% ptb)
+      for (j in 0u64 until nd) {
+        v[(p +% j) & 63] = d[(at +% j) & 31]
+      }
+      return p +% nd
+    }
+    val pt = ptb -% 400
+    var dot = 0u64
+    for (j in 0u64 until nd) {
+      if (j == pt) {
+        v[(p +% j) & 63] = 46
+        dot = 1
+      }
+      v[(p +% j +% dot) & 63] = d[(at +% j) & 31]
+    }
+    p = p +% nd +% dot
+    if (pt >= nd) {
+      // digits, zeros, ".0"
+      for (z in 0u64 until (pt -% nd) & 31) {
+        v[(p +% z) & 63] = 48
+      }
+      p = p +% ((pt -% nd) & 31)
+      v[p & 63] = 46
+      v[(p +% 1) & 63] = 48
+      p = p +% 2
+    }
+    return p
+  }
+  // d.ddde+XX
+  v[p & 63] = d[at & 31]
+  p = p +% 1
+  if (nd > 1) {
+    v[p & 63] = 46
+    p = p +% 1
+    for (j in 1u64 until nd) {
+      v[(p +% j -% 1) & 63] = d[(at +% j) & 31]
+    }
+    p = p +% nd -% 1
+  }
+  v[p & 63] = 101
+  // exponent pt - 1 = ptb - 401
+  val xneg = ptb < 401
+  val ax = if (xneg) { 401 -% ptb } else { ptb -% 401 }
+  v[(p +% 1) & 63] = if (xneg) { 45u8 } else { 43u8 }
+  p = p +% 2
+  if (ax < 10) {
+    v[p & 63] = 48
+    p = p +% 1
+  }
+  val (xat, xn) = decDigits(d, ax)
+  for (j in 0u64 until xn) {
+    v[(p +% j) & 63] = d[(xat +% j) & 31]
+  }
+  p +% xn
+}
+
+// ---- strings ------------------------------------------------------------------------------
+
+// the escape of a control character c < 32: its second byte for \b \f \n \r \t, else 0
+// (written as \u00XX)
+const SHORT_ESC: Array<U8, 32> = [
+  0, 0, 0, 0, 0, 0, 0, 0, 98, 116, 110, 0, 102, 114, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+const HEXDIG: Array<U8, 16> = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
+
+// Writes the string at `at` of `strs` (U32 length, bytes, 0) quoted and escaped at
+// out[o ..]: the offset after it, or an error (TAPE: not a string of `strs`; CAPACITY).
+// 16 bytes at a time: a block with no byte to escape is stored whole (it may spill up to
+// 16 bytes past the string, which the next write overwrites), so `out` keeps 64 bytes of
+// room; a block with one goes byte by byte up to it.
+fun writeString(out: &mut Bytes, o: U64, strs: &Bytes, at: U64): U64 {
+  if (at >= strs.len || strs.len - at < 5) { return err(JE_TAPE) }
+  val n = strs.loadLe32(at).toU64()
+  if (strs.len - at - 4 <= n) { return err(JE_TAPE) }
+  if (out.len < 64) { return err(JE_CAPACITY) }
+  val room = out.len - 64
+  if (o > room) { return err(JE_CAPACITY) }
+  out[o] = QUOTE
+  var p = o + 1
+  var i = at + 4
+  val end = at + 4 + n
+  for (step in 0u64 until n + 1) {
+    if (i >= end) { break }
+    if (p > room) { return err(JE_CAPACITY) }
+    if (end - i >= 16 && strs.len - i >= 16) {
+      val v = Vec<U8, 16>.loadLe(strs, i)
+      val m = laneMask(v.lt(Vec<U8, 16>.splat(32)) | v.eq(Vec<U8, 16>.splat(QUOTE))
+        | v.eq(Vec<U8, 16>.splat(BACKSLASH)))
+      if (m == 0) {
+        v.storeLe(out, p)
+        p = p + 16
+        i = i + 16
+      } else {
+        // the bytes before the first to escape, then that one
+        val j = ctz(m) & 15
+        v.storeLe(out, p)
+        p = p + j
+        i = i + j
+        p = escapeByte(out, p, strs[i])
+        i = i + 1
+      }
+    } else {
+      val c = strs[i]
+      if (c < 32 || c == QUOTE || c == BACKSLASH) {
+        p = escapeByte(out, p, c)
+      } else {
+        out[p] = c
+        p = p + 1
+      }
+      i = i + 1
+    }
+  }
+  if (p > room) { return err(JE_CAPACITY) }
+  out[p] = QUOTE
+  p + 1
+}
+
+// The escape of `c` (a control character, `"` or `\`) at out[p ..] (6 bytes of room are the
+// caller's); the offset after it.
+inline fun escapeByte(out: &mut Bytes, p: U64, c: U8): U64 {
+  if (p >= out.len || out.len - p < 6) { return p }
+  out[p] = BACKSLASH
+  if (c == QUOTE || c == BACKSLASH) {
+    out[p + 1] = c
+    return p + 2
+  }
+  val sh = SHORT_ESC[c & 31]
+  if (sh != 0) {
+    out[p + 1] = sh
+    return p + 2
+  }
+  out[p + 1] = 117
+  out[p + 2] = 48
+  out[p + 3] = 48
+  out[p + 4] = HEXDIG[(c >> 4) & 15]
+  out[p + 5] = HEXDIG[c & 15]
+  p + 6
+}
+
+// `true`, `false` or `null` (by its first byte) at the start of `v`, a 64-byte view: the
+// count.
+fun writeLiteral(v: &mut Bytes, kind: U8): U64 {
+  if (v.len < 64) { return 0 }
+  if (kind == 116) {
+    v.storeLe32(0, 0x6575_7274u32)
+    return 4
+  }
+  if (kind == 102) {
+    v.storeLe32(0, 0x736c_6166u32)
+    v[4] = 101
+    return 5
+  }
+  v.storeLe32(0, 0x6c6c_756eu32)
+  4
+}
+
+// ---- the tape -----------------------------------------------------------------------------
+
+// The JSON text of the tape tape[0 .. words) with strings in `strs`, minified, at the start
+// of `out`: its length, or an error (TAPE, CAPACITY). `stack` (STACK_SIZE words) holds per
+// open container: 1 for an object, and from bit 1 the number of strings and values written
+// in it (a member's key and value are two; an object's even count means a key is next).
+fun writeTape(tape: &Slice<U64>, words: U64, strs: &Bytes, out: &mut Bytes, stack: &mut Slice<U64>): U64 {
+  if (words < 3 || words > tape.len || stack.len < STACK_SIZE || out.len < 64) {
+    return err(if (out.len < 64) { JE_CAPACITY } else { JE_TAPE })
+  }
+  val last = words - 1
+  if ((tape[0] >> 56) != 114 || (tape[0] & 0xFF_FFFF_FFFF_FFFFu64) != last || (tape[last] >> 56) != 114) {
+    return err(JE_TAPE)
+  }
+  val room = out.len - 64
+  var o = 0u64
+  var d = 0u64
+  var t = 1u64
+  for (step in 0u64 until words) {
+    if (t >= last) { break }
+    if (o > room) { return err(JE_CAPACITY) }
+    val w = tape[t]
+    val kind = (w >> 56).truncU8()
+    val closing = kind == 125 || kind == 93
+    var isKey = false
+    if (d > 0 && !closing) {
+      val s = stack[(d - 1) & 2047]
+      val obj = (s & 1) == 1
+      val cnt = s >> 1
+      if (obj) {
+        if ((cnt & 1) == 0) {
+          isKey = true
+          if (cnt > 0) {
+            out[o] = 44
+            o = o + 1
+          }
+        }
+      } else if (cnt > 0) {
+        out[o] = 44
+        o = o + 1
+      }
+      stack[(d - 1) & 2047] = s +% 2
+    }
+    if (isKey && kind != QUOTE) { return err(JE_TAPE) }
+    if (kind == 123 || kind == 91) {
+      // the open's end must be a matching close, after it, inside the tape
+      val end = w & 0xFFFF_FFFFu64
+      if (end <= t + 1 || end > last) { return err(JE_TAPE) }
+      val cw = tape[end - 1]
+      if ((cw >> 56) != kind.toU64() + 2 || (cw & 0xFFFF_FFFFu64) != t) { return err(JE_TAPE) }
+      if (d >= MAX_DEPTH) { return err(JE_DEPTH) }
+      stack[d & 2047] = if (kind == 123) { 1u64 } else { 0u64 }
+      d = d + 1
+      if (o > room) { return err(JE_CAPACITY) }
+      out[o] = kind
+      o = o + 1
+      t = t + 1
+    } else if (closing) {
+      if (d == 0) { return err(JE_TAPE) }
+      val s = stack[(d - 1) & 2047]
+      val obj = (s & 1) == 1
+      if (obj != (kind == 125) || (obj && ((s >> 1) & 1) == 1)) { return err(JE_TAPE) }
+      d = d - 1
+      out[o] = kind
+      o = o + 1
+      t = t + 1
+    } else if (kind == QUOTE) {
+      val r = writeString(out, o, strs, w & 0xFF_FFFF_FFFF_FFFFu64)
+      if (isError(r)) { return r }
+      o = r
+      if (isKey) {
+        if (o > room) { return err(JE_CAPACITY) }
+        out[o] = 58
+        o = o + 1
+      }
+      t = t + 1
+    } else if (kind == 108 || kind == 117 || kind == 100) {
+      if (t + 1 >= last) { return err(JE_TAPE) }
+      val v = tape[t + 1]
+      if (kind == 100) {
+        if (((v >> 52) & 0x7FF) == 0x7FF) { return err(JE_TAPE) }
+        if (o > room) { return err(JE_CAPACITY) }
+        o = o + (writeDouble(out.sub(o, 64), v) & 63)
+      } else {
+        if (o > room) { return err(JE_CAPACITY) }
+        o = o + (writeInt(out.sub(o, 64), v, kind == 108) & 63)
+      }
+      t = t + 2
+    } else if (kind == 116 || kind == 102 || kind == 110) {
+      if (o > room) { return err(JE_CAPACITY) }
+      o = o + (writeLiteral(out.sub(o, 64), kind) & 7)
+      t = t + 1
+    } else {
+      return err(JE_TAPE)
+    }
+  }
+  if (d != 0 || t != last) { return err(JE_TAPE) }
+  o
+}

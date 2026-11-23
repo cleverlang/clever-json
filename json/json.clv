@@ -104,3 +104,56 @@ export fun clever_json_stage1(inp: &Bytes, idx: &mut Slice<U32>): U64 {
   if (idx.len < inp.len + 320) { return err(JE_CAPACITY) }
   stage1(inp, idx, true)
 }
+
+// ---- write ------------------------------------------------------------------------------
+
+@noabort(strict)
+export fun clever_json_write_size(len: U64): U64 = if (len < MAX_LEN) { 5 * len + 128 } else { 0 }
+
+// The tape tape[0 .. words) (clever_json_parse's result) with its strings `strs`, written as
+// minified JSON at the start of `out` (clever_json_write_size(len) bytes for a document of
+// len bytes): the length, or an error (TAPE: not a tape clever_json_parse wrote; CAPACITY).
+// `stack` (clever_json_stack_size() words) is scratch space.
+@noabort(strict)
+export fun clever_json_write(tape: &Slice<U64>, words: U64, strs: &Bytes, out: &mut Bytes,
+  stack: &mut Slice<U64>): U64 = writeTape(tape, words, strs, out, stack)
+
+// ---- query ------------------------------------------------------------------------------
+//
+// A value is its tape index (1: the root). Results: an index, or err(JE_NOT_FOUND) (15),
+// or another error.
+
+// the tape index after the value at `at`
+@noabort(strict)
+export fun clever_json_skip(tape: &Slice<U64>, words: U64, at: U64): U64 = skipValue(tape, words, at)
+
+// the value of the member `key` of the object at `at` (the first, if the key repeats)
+@noabort(strict)
+export fun clever_json_find(tape: &Slice<U64>, words: U64, strs: &Bytes, at: U64, key: &Bytes): U64 =
+  findMember(tape, words, strs, at, key, 0, key.len)
+
+// element `i` of the array at `at`
+@noabort(strict)
+export fun clever_json_index(tape: &Slice<U64>, words: U64, at: U64, i: U64): U64 =
+  arrayElement(tape, words, at, i)
+
+// the value the JSON Pointer `ptr` (RFC 6901) names; `scratch` has at least ptr.len bytes
+@noabort(strict)
+export fun clever_json_pointer(tape: &Slice<U64>, words: U64, strs: &Bytes, ptr: &Bytes,
+  scratch: &mut Bytes): U64 = pointer(tape, words, strs, ptr, scratch)
+
+// ---- one string, one number ---------------------------------------------------------------
+
+// The contents of a JSON string (between its quotes) unescaped into `dst` (src.len bytes
+// suffice): the length, or an error.
+@noabort(strict)
+export fun clever_json_unescape(src: &Bytes, dst: &mut Bytes): U64 = unescape(src, dst)
+
+// One JSON number (all of `src`) as two tape words in out[0], out[1]: 0 or an error code.
+// `ws` is clever_json_number_ws_size() words.
+@noabort(strict)
+export fun clever_json_parse_number(src: &Bytes, out: &mut Slice<U64>, ws: &mut Slice<U64>): U64 =
+  parseNumber(src, out, ws)
+
+@noabort(strict)
+export fun clever_json_number_ws_size(): U64 = 2 * BIG

@@ -17,7 +17,8 @@
 #     four reference libraries against the model, every difference a documented class
 #  4. wasm: `clever wasm` (LLVM) and `clever wasm --direct`, the same inputs under
 #     node --no-maglev, equal to the model
-#  5. dist/ is what tools/dist.sh makes of the sources now
+#  5. dist/ is what tools/dist.sh makes of the sources now; json/tables_write.clv is what
+#     tools/gen_tables.py makes
 #
 # Needs clang, node, python3, cargo (offline) and deps/ (tools/fetch_deps.sh). Heavy steps
 # take the host lock (tools/heavy.sh). CLEVER_TV=strict: a function the translation
@@ -35,6 +36,7 @@ step() { echo "== $*"; }
 
 step "obligations"
 $C check json/json.clv > /dev/null
+python3 -I tools/gen_tables.py --check || fail "json/tables_write.clv is stale"
 tools/heavy.sh tools/prove.sh json/json.clv "$OUT/json.proofs.json" > "$OUT/prove.log" 2>&1 \
   || { cat "$OUT/prove.log"; fail "clever prove"; }
 if grep -Eq '^(FAILED|failed)' "$OUT/prove.log"; then cat "$OUT/prove.log"; fail "a proof fails"; fi

@@ -95,7 +95,7 @@ inline fun numberSkip(inp: &Bytes, p0: U64): U64 {
     return NO_RESULT
   }
   // digitsEnd never moves back: p >= start
-  var check = p > start + 209
+  var check = p >= start && p - start > 209
   if (p < len && inp[p] == 46) {
     p = p + 1
     if (p >= len || !isDigit(inp[p])) { return NO_RESULT }

@@ -212,3 +212,86 @@ def minify(b):
     if inside:
         return None
     return bytes(out)
+
+
+SHORT = {8: b"\\b", 9: b"\\t", 10: b"\\n", 12: b"\\f", 13: b"\\r", 0x22: b'\\"', 0x5C: b"\\\\"}
+
+
+def write(canon_line):
+    """The minified JSON text clever_json_write must give for a document whose canonical
+    form is `canon_line`: strings with `"`, `\\` and control characters escaped (\\b \\f \\n
+    \\r \\t, else \\u00xx), integers in decimal, doubles as Python's repr writes them."""
+    toks = canon_line.split()[1:]
+    out = bytearray()
+    need = []          # per open container: [is_object, items written]
+
+    def sep():
+        if need:
+            obj, k = need[-1]
+            if (not obj or k % 2 == 0) and k > 0:
+                out.extend(b",")
+            need[-1][1] += 1
+
+    for t in toks:
+        c = t[0]
+        if c in "]}":
+            need.pop()
+            out.extend(c.encode())
+            continue
+        if c == "k":
+            sep()
+            out.extend(string_text(bytes.fromhex(t[1:])) + b":")
+            continue
+        if need and need[-1][0] and need[-1][1] % 2 == 1:
+            need[-1][1] += 1          # a member's value: the colon is written
+        else:
+            sep()
+        if c in "[{":
+            out.extend(c.encode())
+            need.append([c == "{", 0])
+        elif c == "s":
+            out.extend(string_text(bytes.fromhex(t[1:])))
+        elif c == "i":
+            out.extend(t[1:].encode())
+        elif c == "d":
+            out.extend(repr(struct.unpack("<d", bytes.fromhex(t[1:])[::-1])[0]).encode())
+        else:
+            out.extend({"t": b"true", "f": b"false", "n": b"null"}[c])
+    return bytes(out)
+
+
+def string_text(b):
+    out = bytearray(b'"')
+    for c in b:
+        if c in SHORT:
+            out.extend(SHORT[c])
+        elif c < 0x20:
+            out.extend(b"\\u%04x" % c)
+        else:
+            out.append(c)
+    return bytes(out + b'"')
+
+
+def unescape(b):
+    """A string's contents unescaped (clever_json_unescape), or None."""
+    p = Parser(b'"' + b + b'"')
+    try:
+        b.decode("utf-8")
+        s = p.string()
+    except (Invalid, UnicodeDecodeError):
+        return None
+    return s if p.i == len(b) + 2 else None
+
+
+def number(b):
+    """One number's canonical token (clever_json_parse_number), or None."""
+    p = Parser(b)
+    try:
+        if not b or b[0] not in b"-0123456789":
+            return None
+        p.number()
+    except Invalid:
+        return None
+    if p.i != len(b):
+        return None
+    return p.out[0]

@@ -226,6 +226,15 @@ def inputs(n, seed):
     # number arrays
     for k in range(60):
         out.append(("numbers", ("[" + ",".join(g.number() for _ in range(200)) + "]").encode()))
+    # random doubles by their bits, as Python's repr writes them (which is what the writer
+    # must give back, the shortest digits)
+    for k in range(30):
+        xs = []
+        while len(xs) < 1000:
+            x = struct.unpack("<d", struct.pack("<Q", g.r.getrandbits(64)))[0]
+            if x == x and abs(x) != float("inf"):
+                xs.append(repr(x))
+        out.append(("doubles", ("[" + ",".join(xs) + "]").encode()))
     i = 0
     while len(out) < n:
         k = g.r.random()
@@ -404,8 +413,50 @@ def main(argv):
             exp = "ERR 7" if m is None else "OK " + m.hex()
             if mini[i] != exp:
                 report(tag + " minify", i, mini[i][:200], exp[:200])
-        print("   %s: parse, validate, minify equal the model on all %d inputs%s"
-              % (tag, len(docs), "" if not bad else " EXCEPT %d" % bad))
+        rt = run([exe, "roundtrip", bp])
+        qy = run([exe, "query", bp])
+        values = 0
+        for i, b in enumerate(docs):
+            if want[i] == "ERR":
+                continue
+            exp = model.write(want[i])
+            if rt[i] != "OK " + exp.hex():
+                report(tag + " write", i, rt[i][:200], "OK " + exp.hex()[:200])
+            elif model.canon(exp) != want[i]:
+                report(tag + " write reparse", i, model.canon(exp), want[i])
+            if not qy[i].startswith("OK "):
+                report(tag + " query", i, qy[i], "OK")
+            else:
+                values += int(qy[i].split()[1])
+        # one string's contents and one number's text: string bodies and number tokens of
+        # the generated inputs, and mutations of them
+        g = Gen(a.seed + 1000)
+        bodies = [g.string_body().encode("utf-8", "surrogatepass") for _ in range(4000)]
+        bodies += [g.mutate(x) for x in bodies[:2000]]
+        nums = [g.number().encode() for _ in range(6000)] + [halfway(g.r).encode() for _ in range(2000)]
+        nums += [g.mutate(x) for x in nums[:2000]]
+        up, npth = os.path.join(a.out, "unesc.bin"), os.path.join(a.out, "num.bin")
+        batch(bodies, up)
+        batch(nums, npth)
+        ue = run([exe, "unescape", up])
+        nu = run([exe, "number", npth])
+        for i, x in enumerate(bodies):
+            m = model.unescape(x)
+            exp = "ERR" if m is None else "OK " + m.hex()
+            if (ue[i] if not ue[i].startswith("ERR") else "ERR") != exp:
+                bad += 1
+                if bad <= 10:
+                    print("DIFF %s unescape %r\n  clever: %s\n  model:  %s" % (tag, x[:80], ue[i][:120], exp[:120]))
+        for i, x in enumerate(nums):
+            m = model.number(x)
+            exp = "ERR" if m is None else "OK " + m
+            if (nu[i] if not nu[i].startswith("ERR") else "ERR") != exp:
+                bad += 1
+                if bad <= 10:
+                    print("DIFF %s number %r\n  clever: %s\n  model:  %s" % (tag, x[:80], nu[i], exp))
+        print("   %s: parse, validate, minify, write equal the model on all %d inputs; %d values"
+              " found back by JSON Pointer; %d string bodies, %d numbers%s"
+              % (tag, len(docs), values, len(bodies), len(nums), "" if not bad else "; %d DIFFERENCES" % bad))
     for mod in [m for m in a.wasm.split(",") if m]:
         lines = run(["node", "--no-maglev", os.path.join(HERE, "wasm", "run.mjs"), mod, bp])
         for i, b in enumerate(docs):
