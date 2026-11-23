@@ -3,10 +3,11 @@ package json
 // Stage 2 with a tape (strings.clv has the format): the grammar of `walk`. Returns the
 // number of tape words, or an error. `inp` is the document and `buf` the same with its 64
 // bytes of padding. Each step reads one value (with its key, in an object) and then every
-// close and the comma after it. The scope being read lives in locals: `kind` its open
-// byte (0 at the root), `open` its tape index, `cnt` its members or elements so far. An
-// open saves the enclosing scope on the stack, at 2d (`d2` is twice the number saved) its
-// kind << 32 | open and at 2d + 1 its count, and its close restores it. The stack indices
+// close and the comma after it. The scope being read lives in two locals: `kind` its open
+// byte (0 at the root) and `scope` its count of members or elements so far << 32 | its
+// tape index (one register for both: the count is below 2^31, as tokens are). An open
+// saves the enclosing scope on the stack, at 2d (`d2` is twice the number saved) its
+// `scope` and at 2d + 1 its kind, and its close restores it. The stack indices
 // are taken modulo 2048, which changes nothing (d2 < 2048 by the depth check) and lets
 // every stack access go without a check. The big integers of the exact number path use
 // stack[2048 .. 2048 + 2 BIG).
@@ -20,8 +21,7 @@ fun stage2Tape(inp: &Bytes, buf: &Bytes, idx: &Slice<U32>, n: U64,
   }
   var d2 = 0u64
   var kind = 0u64
-  var open = 0u64
-  var cnt = 0u64
+  var scope = 0u64
   var i = 0u64
   var t = 1u64
   var so = 0u64
@@ -43,7 +43,7 @@ fun stage2Tape(inp: &Bytes, buf: &Bytes, idx: &Slice<U32>, n: U64,
     // checks, which lose the room test across copyString's loop)
     if (t > tape.len - 3) { return err(JE_CAPACITY) }
     if (i >= n) { return err(JE_SYNTAX) }
-    cnt = cnt +% 1
+    scope = scope +% 0x1_0000_0000u64
     val p = idx[i].toU64()
     val c = byteAt(inp, p)
     i = i + 1
@@ -78,12 +78,11 @@ fun stage2Tape(inp: &Bytes, buf: &Bytes, idx: &Slice<U32>, n: U64,
         tape[t + 1] = word(close, t)
         t = t + 2
       } else {
-        stack[d2 & 2047] = (kind << 32) | open
-        stack[(d2 + 1) & 2047] = cnt
+        stack[d2 & 2047] = scope
+        stack[(d2 + 1) & 2047] = kind
         d2 = d2 + 2
         kind = c.toU64()
-        open = t
-        cnt = 0
+        scope = t
         t = t + 1
         scalar = false
       }
@@ -95,8 +94,13 @@ fun stage2Tape(inp: &Bytes, buf: &Bytes, idx: &Slice<U32>, n: U64,
       return err(JE_SYNTAX)
     }
     if (scalar) {
-      // after a value: the closes, then a comma (or the end)
+      // after a value: the closes, then a comma (or the end); first the common case, a
+      // comma at once
       var more = true
+      if (kind != 0 && i < n && byteAt(inp, idx[i].toU64()) == 44) {
+        i = i + 1
+        more = false
+      }
       for (q in 0u64 until MAX_DEPTH + 1) {
         if (!more) { break }
         if (t >= tape.len) { return err(JE_CAPACITY) }
@@ -112,16 +116,16 @@ fun stage2Tape(inp: &Bytes, buf: &Bytes, idx: &Slice<U32>, n: U64,
         if (cc == 44) {
           more = false
         } else if (cc == kind +% 2) {
+          val open = scope & 0xFFFF_FFFFu64
+          val cnt = scope >> 32
           if (open >= tape.len) { return err(JE_CAPACITY) }
           val c24 = if (cnt > 0xFF_FFFF) { 0xFF_FFFFu64 } else { cnt }
           tape[open] = (kind << 56) | (c24 << 32) | (t + 1)
           tape[t] = (cc << 56) | open
           t = t + 1
           d2 = d2 -% 2
-          val top = stack[d2 & 2047]
-          cnt = stack[(d2 +% 1) & 2047]
-          kind = top >> 32
-          open = top & 0xFFFF_FFFFu64
+          scope = stack[d2 & 2047]
+          kind = stack[(d2 +% 1) & 2047]
         } else {
           return err(JE_SYNTAX)
         }

@@ -142,7 +142,7 @@ inline fun copyString(buf: &Bytes, len: U64, p: U64, strs: &mut Bytes, o: U64): 
       src = src + 32
       dst = dst + 32
     } else {
-      val j = ctz(m) & 31
+      val j = tz(m) & 31
       dst = dst + j
       val e = src + j
       if (buf[e] == QUOTE) {

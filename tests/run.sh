@@ -15,8 +15,9 @@
 #  3. differential: tests/difftest.py, Clever's C at -O2 and under ASan/UBSan against the
 #     independent model on generated and corpus inputs (parse, validate, minify), and the
 #     four reference libraries against the model, every difference a documented class
-#  4. wasm: `clever wasm` (LLVM) and `clever wasm --direct`, the same inputs under
-#     node --no-maglev, equal to the model
+#  4. wasm: `clever wasm` (LLVM, of the wasm package: tools/wasm_pkg.sh) and
+#     `clever wasm --direct` (of json/), the same inputs under node --no-maglev, equal to
+#     the model; the wasm package has the obligations of step 1 too
 #  5. dist/ is what tools/dist.sh makes of the sources now; json/tables_write.clv is what
 #     tools/gen_tables.py makes
 #
@@ -52,12 +53,21 @@ tested=$(grep -c '^unproven' "$OUT/prove.log" || true)
 grep '^noabort' "$OUT/prove.log" | sed -E 's/ +/ /g' | diff -u tests/noabort.expect - \
   || fail "the @noabort obligations differ from tests/noabort.expect"
 tools/heavy.sh tools/build_c.sh > "$OUT/build.log" 2>&1 || { cat "$OUT/build.log"; fail "build (clever c --require-noabort)"; }
-sites=$(tools/heavy.sh python3 tools/sites.py json/json.clv 2>&1 | grep -c '^json/' || true)
+sites=$(tools/heavy.sh python3 tools/sites.py json/json.clv 2>&1 | grep -c '\.clv:' || true)
 [[ $sites == 0 ]] || { python3 tools/sites.py json/json.clv; fail "trap sites left"; }
-wsites=$(tools/heavy.sh python3 tools/sites.py json/json.clv --target wasm 2>&1 | grep -c '^json/' || true)
+wsites=$(tools/heavy.sh python3 tools/sites.py json/json.clv --target wasm 2>&1 | grep -c '\.clv:' || true)
 [[ $wsites == 0 ]] || { python3 tools/sites.py json/json.clv --target wasm; fail "trap sites left (wasm)"; }
+# the wasm package (json/ with wasm/'s files, the LLVM route's source): the same obligations
+wpkg=$(tools/wasm_pkg.sh)
+$C check "$wpkg" > /dev/null
+tools/heavy.sh tools/prove.sh "$wpkg" "$OUT/wasm.proofs.json" > "$OUT/wasm-prove.log" 2>&1 \
+  || { cat "$OUT/wasm-prove.log"; fail "clever prove (wasm package)"; }
+grep '^noabort' "$OUT/wasm-prove.log" | sed -E 's/ +/ /g' | diff -u tests/noabort.expect - \
+  || fail "the wasm package's @noabort obligations differ from tests/noabort.expect"
+psites=$(tools/heavy.sh python3 tools/sites.py "$wpkg" --target wasm 2>&1 | grep -c '\.clv:' || true)
+[[ $psites == 0 ]] || { python3 tools/sites.py "$wpkg" --target wasm; fail "trap sites left (wasm package)"; }
 [[ $(grep -v '^ \*' out/c/clever_json.c | grep -c '__builtin_trap()' || true) == 0 ]] || fail "a trap call in the emitted C"
-grep -nE '\bunsafe\b' json/*.clv | grep -vE '^[^:]+:[0-9]+:\s*//' && fail "unsafe in json/"
+grep -nE '\bunsafe\b' json/*.clv wasm/*.clv | grep -vE '^[^:]+:[0-9]+:\s*//' && fail "unsafe in json/ or wasm/"
 echo "   $laws laws proven$([[ $tested != 0 ]] && echo ", $tested tested"); $(grep -c . tests/noabort.expect) exports @noabort(strict); no trap site"
 
 step "JSONTestSuite"

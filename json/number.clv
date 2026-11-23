@@ -384,8 +384,9 @@ inline fun eiselLemire(w: U64, qb: U64, neg: Bool): (U64, Bool) {
   if (w == 0 || qb < bias - 342) { return (sign, true) }
   if (qb > bias + 308) { return (0, false) }
   val k = qb - (bias - 342)
-  val lz = clz(w)
-  val x = w << (lz & 63)
+  // (w != 0, so at most 63: the `& 63` changes nothing and bounds it for the checks)
+  val lead = lz(w) & 63
+  val x = w << (lead & 63)
   var lo = x *% POW5[2 * k]
   var hi = mulHi(x, POW5[2 * k])
   if ((hi & 0x1FF) == 0x1FF) {
@@ -397,9 +398,9 @@ inline fun eiselLemire(w: U64, qb: U64, neg: Bool): (U64, Bool) {
   val upper = hi >> 63
   val shift = upper + 9
   var m = hi >> shift
-  // the binary exponent plus 4096: floor(217706 q / 2^16) + 63 + upper - lz + 1023, where
+  // the binary exponent plus 4096: floor(217706 q / 2^16) + 63 + upper - lead + 1023, where
   // floor(217706 q / 2^16) = floor((217706 k - 74455452 + 74514432) / 2^16) - 1137
-  val pw = (217706 * k + 74514432 - 74455452) / 65536 + upper + 4045 - lz
+  val pw = (217706 * k + 74514432 - 74455452) / 65536 + upper + 4045 - lead
   if (pw <= 4096) {
     // a subnormal (or 0)
     val s = 4097 - pw
@@ -454,7 +455,8 @@ inline fun digitRun(buf: &Bytes, len: U64, p0: U64, w0: U64): (U64, U64, U64) {
       n = n +% 8
     } else {
       w = w *% POW10[c & 7] +% firstDigits(x, c)
-      p = p + c
+      // c <= len - p here (the clamp above), so this never wraps
+      p = p +% c
       n = n +% c
       break
     }

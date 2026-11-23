@@ -2,9 +2,18 @@ package json
 
 // ---- stage 1: masks of one block --------------------------------------------------------
 
-// Bit i of the result is the xor of bits 0 .. i of `x`: the carry-less product by all ones.
-inline fun prefixXor(x: U64): U64 =
-  clmulLo(Vec<U64, 2>(x, 0u64), Vec<U64, 2>.splat(NO_RESULT)).lane(0)
+// Bit i of the result is the xor of bits 0 .. i of `x`, by six shift-xors (simdjson 5.2's
+// arm64 kernel does the same; law prefix_xor: it equals the carry-less product by all ones,
+// PMULL, which measured 0.5 to 0.9% slower under parse in Round 3).
+inline fun prefixXor(x0: U64): U64 {
+  var x = x0
+  x = x ^ (x << 1)
+  x = x ^ (x << 2)
+  x = x ^ (x << 4)
+  x = x ^ (x << 8)
+  x = x ^ (x << 16)
+  x ^ (x << 32)
+}
 
 // The population count, written so that LLVM recognizes it (one CNT on NEON).
 inline fun ones(x: U64): U64 {
@@ -91,7 +100,7 @@ fun badHex(inp: &Bytes, v: Vec<U8, 64>, esc: U64, base: U64, pending: U64): U64 
   var u = esc & laneMask(v.eq(Vec<U8, 64>.splat(117)))
   var st = pending
   for (j in 0u64 until ones(u)) {
-    val p = base +% ctz(u)
+    val p = base +% tz(u)
     u = u & (u -% 1u64)
     if (st >= BAD_SURROGATE) {
       // stays
@@ -121,21 +130,21 @@ inline fun eight(out: &mut Slice<U32>, o: U64, s0: U64, base: U32): U64 {
   // flatten's view has 256 entries and o <= 56 (never taken)
   if (out.len < 256 || o > 248) { return 0 }
   var s = s0
-  out[o] = base +% ctz(s).truncU32()
+  out[o] = base +% tz(s).truncU32()
   s = s & (s -% 1u64)
-  out[o + 1] = base +% ctz(s).truncU32()
+  out[o + 1] = base +% tz(s).truncU32()
   s = s & (s -% 1u64)
-  out[o + 2] = base +% ctz(s).truncU32()
+  out[o + 2] = base +% tz(s).truncU32()
   s = s & (s -% 1u64)
-  out[o + 3] = base +% ctz(s).truncU32()
+  out[o + 3] = base +% tz(s).truncU32()
   s = s & (s -% 1u64)
-  out[o + 4] = base +% ctz(s).truncU32()
+  out[o + 4] = base +% tz(s).truncU32()
   s = s & (s -% 1u64)
-  out[o + 5] = base +% ctz(s).truncU32()
+  out[o + 5] = base +% tz(s).truncU32()
   s = s & (s -% 1u64)
-  out[o + 6] = base +% ctz(s).truncU32()
+  out[o + 6] = base +% tz(s).truncU32()
   s = s & (s -% 1u64)
-  out[o + 7] = base +% ctz(s).truncU32()
+  out[o + 7] = base +% tz(s).truncU32()
   s & (s -% 1u64)
 }
 

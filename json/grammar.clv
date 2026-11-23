@@ -18,7 +18,8 @@ inline fun tok(inp: &Bytes, idx: &Slice<U32>, n: U64, i: U64): U8 =
 // before the first that is not. A byte b is not a digit when b - 0x30 borrows or b + 0x46
 // carries into its top bit; a borrow or carry only crosses into higher bytes from a byte
 // that is not a digit, so every byte below the first non-digit is read correctly.
-inline fun leadingDigits(x: U64): U64 = ctz(notDigitsSwar(x)) / 8
+// (tz is at most 64: the `& 127` changes nothing and bounds the count for the checks)
+inline fun leadingDigits(x: U64): U64 = (tz(notDigitsSwar(x)) & 127) / 8
 
 // the flags (0x80) of the bytes of x that are not digits, exact up to and including the
 // lowest such byte (law `leading_digits_lowest`)

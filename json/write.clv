@@ -94,7 +94,8 @@ inline fun digits8(x: U64): U64 {
 // the number of decimal digits of x (1 for 0)
 inline fun decLen(x: U64): U64 {
   val y = x | 1u64
-  val t = (((64u64 - clz(y).toU64()) *% 1233u64) >> 12) & 31
+  // (y != 0: lz(y) <= 63, so the `& 63` changes nothing and bounds it for the checks)
+  val t = (((64u64 - (lz(y) & 63)) *% 1233u64) >> 12) & 31
   if (y < POW10_32[t]) { t } else { t + 1u64 }
 }
 
@@ -274,8 +275,8 @@ fun writeDouble17(v: &mut Bytes, p0: U64, s: U64, kb: U64): U64 {
   val z1 = d1 -% 0x3030_3030_3030_3030u64
   val z2 = d2 -% 0x3030_3030_3030_3030u64
   // s >= 10^15 is not a multiple of 10^16 unless n0 = 17, when its first digit is not 0
-  val tz = if (z2 != 0) { clz(z2) >> 3 } else if (z1 != 0) { 8u64 +% (clz(z1) >> 3) } else { 16u64 }
-  val nd = n0 -% tz
+  val zeros = if (z2 != 0) { lz(z2) >> 3 } else if (z1 != 0) { 8u64 +% (lz(z1) >> 3) } else { 16u64 }
+  val nd = n0 -% zeros
   // value = 0.D * 10^pt (pt = k + n0), Python's exponent pt - 1; ptb = pt + 400.
   // Python is positional for -4 <= pt - 1 < 16, i.e. -3 <= pt <= 16
   val ptb = kb +% n0
@@ -367,7 +368,7 @@ fun writeString(out: &mut Bytes, o: U64, strs: &Bytes, at: U64): U64 {
         i = i + adv
       } else {
         // the bytes before the first to escape, then that one
-        val j = ctz(m) & 15
+        val j = tz(m) & 15
         p = p + j
         i = i + j
         p = escapeByte(out, p, strs[i])
