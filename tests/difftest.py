@@ -11,7 +11,7 @@ Checks, per input:
   * with --refs: each reference library's canonical output equals the model's, or the
     difference is one of the documented classes below (a library's own documented limit or
     representation), each counted. Anything else is not explained: the input is saved to the
-    private inbox (see NOTICE of the task: findings in other projects are never committed)
+    private inbox outside the repository (findings in other projects are never committed)
     and the run fails.
 
 Documented classes (see tests/policy.md for the measurements):
