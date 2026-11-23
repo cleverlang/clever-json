@@ -1,0 +1,55 @@
+package json
+
+// MAX_DEPTH arrays and objects nested in one another (empty ones count)? States: 0 a value, 1 a key and its colon, 2 after a value.
+fun stage2(inp: &Bytes, idx: &Slice<U32>, n: U64, stack: &mut Slice<U64>): Bool {
+  if (n == 0) { return false }
+  // per open scope: 1 an array, 2 an object (in `stack`, which needs MAX_DEPTH entries)
+  var depth = 0u64
+  var i = 0u64
+  var state = 0u8
+  for (step in 0u64 until n + 1) {
+    if (state == 0) {
+      if (i >= n) { return false }
+      val p = idx[i].toU64()
+      val c = inp[p]
+      i = i + 1
+      if (c == 123 || c == 91) {
+        if (depth == MAX_DEPTH) { return false }
+        if (tok(inp, idx, n, i) == c + 2) {
+          i = i + 1
+          state = 2
+        } else {
+          stack[depth] = if (c == 123) { 2u64 } else { 1u64 }
+          depth = depth + 1
+          state = if (c == 123) { 1u8 } else { 0u8 }
+        }
+      } else if (c == QUOTE) {
+        state = 2
+      } else if (c == 116 || c == 102 || c == 110) {
+        if (!literal(inp, p, c)) { return false }
+        state = 2
+      } else {
+        val (e, intEnd, fracEnd) = numberEnd(inp, p)
+        if (e == NO_RESULT) { return false }
+        state = 2
+      }
+    } else if (state == 1) {
+      if (tok(inp, idx, n, i) != QUOTE || tok(inp, idx, n, i + 1) != 58) { return false }
+      i = i + 2
+      state = 0
+    } else {
+      if (depth == 0) { return i == n }
+      val c = tok(inp, idx, n, i)
+      i = i + 1
+      val obj = stack[depth - 1] == 2
+      if (c == 44) {
+        state = if (obj) { 1u8 } else { 0u8 }
+      } else if (c == (if (obj) { 125u8 } else { 93u8 })) {
+        depth = depth - 1
+      } else {
+        return false
+      }
+    }
+  }
+  false
+}

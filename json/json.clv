@@ -1,0 +1,52 @@
+package json
+
+// A JSON validator, minifier and parser in the design of simdjson (Langdale and Lemire,
+// "Parsing Gigabytes of JSON per Second", VLDB Journal 28(6), 2019), for bench/json.
+//
+// Stage 1 reads the input 64 bytes at a time with vector instructions and makes 64-bit
+// masks of the bytes' classes: structural characters, whitespace, quotes, backslashes and
+// control characters. From the backslashes it finds the escaped characters, from the
+// unescaped quotes the inside of strings (a prefix xor, one carry-less multiplication by
+// all ones), and from both the bytes where a token starts, whose positions it writes to
+// an index. It also validates UTF-8 (bench/utf8's algorithm), rejects control characters
+// in strings and checks every escape. Stage 2 walks the index: nesting, the value grammar,
+// literals and numbers, and for `json_parse` it writes the tape (bench/json/README.md).
+//
+// The minifier is stage 1's masks alone: the bytes that are not whitespace outside a
+// string, packed by `compressLanes`.
+//
+// The UTF-8 tables are adapted from simdutf (NOTICE). The escape and structural-start
+// formulas follow simdjson's stage 1 (NOTICE); every mask is checked against a byte-by-byte
+// model (bench/json/model.py).
+
+// ---- exports ----------------------------------------------------------------------------
+
+// Is `inp` one JSON text (RFC 8259) in UTF-8? `idx` and `stack` are scratch space: at least
+// inp.len + 320 entries for the token starts and 2048 for the open arrays and objects. The
+// input is shorter than 2 GiB - 64 bytes.
+export fun json_validate(inp: &Bytes, idx: &mut Slice<U32>, stack: &mut Slice<U64>): Bool {
+  if (inp.len >= 0x7FFF_FF00u64 || idx.len < inp.len + 320 || stack.len < 2 * MAX_DEPTH) {
+    return false
+  }
+  val n = stage1(inp, idx, true)
+  if (n == NO_RESULT) { return false }
+  stage2(inp, idx, n, stack)
+}
+
+
+export fun json_parse(buf: &Bytes, len: U64, idx: &mut Slice<U32>, tape: &mut Slice<U64>,
+  strs: &mut Bytes, stack: &mut Slice<U64>): U64 {
+  if (len >= 0x7FFF_FF00u64 || buf.len < len + 64 || idx.len < len + 320 || tape.len < 2 * len + 4
+      || strs.len < 2 * len + 64 || stack.len < 2 * MAX_DEPTH) {
+    return 0
+  }
+  val n = stage1Parse(buf.sub(0, len), idx)
+  if (n == NO_RESULT) { return 0 }
+  stage2Tape(buf.sub(0, len), buf, idx, n, tape, strs, stack)
+}
+
+// Stage 1 alone, for measurements: the number of tokens, or NO_RESULT.
+export fun json_stage1(inp: &Bytes, idx: &mut Slice<U32>): U64 {
+  if (inp.len >= 0x7FFF_FF00u64 || idx.len < inp.len + 320) { return NO_RESULT }
+  stage1(inp, idx, true)
+}
