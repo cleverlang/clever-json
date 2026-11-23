@@ -104,6 +104,11 @@ simdjson's design, one `U64` per word, the kind in the top byte:
 | `d` | any other number; the next word is the bits of the nearest double |
 | `t` `f` `n` | true, false, null |
 
+Stage 2 (`tape.clv`) keeps the scope being read in locals: its kind, its tape index and its
+count. An open saves the enclosing scope on the stack (2 words per level), and its close
+restores it. A step inside an object always starts with a key, so the kind alone says
+whether to read one.
+
 Keys are strings on the tape. The query exports and the writer take a tape from the caller
 and trust nothing in it: every index and every open/close link is checked, and a tape the
 parser could not have written is the error TAPE, never a read out of range.
@@ -131,11 +136,6 @@ last step picks among its candidates by selects, because which one lies in the i
 depends on the double and the branches mispredicted. Subnormals take the general path,
 whose zero stripping is Dragonbox's divisibility test (a multiply by the inverse of 5^j,
 rotated right by j).
-
-Stage 2 (`tape.clv`) keeps the scope being read in locals: its kind, its tape index and its
-count. An open saves the enclosing scope on the stack (2 words per level), and its close
-restores it. A step inside an object always starts with a key, so the kind alone says
-whether to read one.
 
 ## Total on untrusted input
 

@@ -163,6 +163,11 @@ Round 1 (`78e2ebe (Round 1)`) and Round 2 (`Round 2`), timed one after the other
 | `github_events` | roundtrip | 2.53 | 2.67 | **0.95** | 0.92 | 0.90 | 1.22 | 1.19 |
 | `twitterescaped` | roundtrip | 1.69 | 1.75 | 0.96 | 0.98 | 0.98 | 1.31 | 1.28 |
 
+**Bold** in the R2 / R1 column: Round 2 more than 5% faster. Round 1's counts here come
+from its re-timed run. Its published run had 8 / 8 / 8 against simdjson and 6 / 1 / 11
+against yyjson, so part of the difference between the columns is drift in the reference
+timings.
+
 | against | Round 1 faster / tie / slower | Round 2 faster / tie / slower |
 |---|---|---|
 | simdjson | 8 / 6 / 10 | 8 / 8 / 8 |
@@ -188,20 +193,21 @@ What changed:
 - **Stage 1.** The index writer tests the bits left after each eight instead of comparing
   the popcount, which LLVM had computed twice. Stage 1 alone got up to 5% faster (canada).
 
-Each of these was measured and then reverted, by `tools/ab2.sh` (the median of 7 to 9
-alternating runs of two builds):
+Each of these was measured and then reverted. Unless the row says otherwise, by
+`tools/ab2.sh` (the median of 7 to 9 alternating runs of two builds), against the build
+just before it:
 
 | change | where | effect |
 |---|---|---|
-| separate quote and backslash masks in the string copy (no load of the found byte) | parse | gsoc-2018 +8%, the rest within 3% |
+| separate quote and backslash masks in the string copy (no load of the found byte) | parse, by `tools/ab.sh` (ratio to simdjson, 5 rounds) | gsoc-2018 +8%, the rest within 3% |
 | one 64-lane mask of backslashes and quotes (simdjson's arm64 form) | parse | +1 to +4% |
 | stage 1 writes the previous block's indexes after classifying the current one (simdjson's pipelining) | stage 1 alone: canada -14%; parse: twitterescaped +9%, canada +2% | lost under parse |
-| bit reversal once per block, then CLZ per index (simdjson's arm64 indexer) | stage 1 | +2 to +8% |
-| prefix XOR by six shifts instead of PMULL | stage 1 | gsoc-2018 +11%, others -2 to -5% |
+| bit reversal once per block, then CLZ per index (simdjson's arm64 indexer) | stage 1 | 0 to +8% |
+| prefix XOR by six shifts instead of PMULL (on top of the pipelined stage 1) | stage 1 | gsoc-2018 +11%, canada +3%, the others -1.5 to -2% |
 | no index write for blocks without a token start | parse | +1 to +7% |
 | fraction digits from two 8-byte loads and selects, no branch on their count | parse | canada +7% |
 | `while (i < n) decreases (n - i)` instead of the step counter (with a runtime progress test for the proof) | parse | canada +5.5%, others +1 to +2% |
-| number fast path forced out of line (an `out/` experiment only) | parse | canada +2% |
+| number fast path forced out of line (an `out/` experiment only) | parse, 5 alternating runs | canada +2%, twitter 0% |
 | writer: the open container's state in a local | roundtrip | within 1% |
 | writer: string blocks tested by a lane-index compare and an any-lane test | roundtrip | within 2% |
 
@@ -215,8 +221,8 @@ with every edit.
 emscripten 7.0 with `-O3 -msimd128` (`bench/wasm/yy.c`), and V8's own `JSON.parse` as a
 reference point. `JSON.parse` builds JavaScript objects, so it is not like for like.
 Medians of 5 rounds of 10 calls (`bench/wasm/run.sh`); GB/s. The raw output is in
-`bench/results/2026-11-23-round2-wasm.txt` (Round 1's in `2026-11-23-wasm.txt`, within 2%
-of it on every Clever row except canada roundtrip, 0.11 to 0.12 and 0.16 to 0.17).
+`bench/results/2026-11-23-round2-wasm.txt` (Round 1's in `2026-11-23-wasm.txt`, within
+2.5% of it on every Clever row except canada roundtrip, 0.11 to 0.12 and 0.16 to 0.17).
 
 | file | op | Clever LLVM (SIMD128) | Clever `--direct` | yyjson (emscripten) | `JSON.parse` |
 |---|---|---|---|---|---|
@@ -240,9 +246,11 @@ which cleverlang reserves for its standard library, so both routes run the vecto
 
 - **Parse, every file (1.15x to 1.37x simdjson).** Profiles split twitter's parse about
   evenly between stage 1 and stage 2.
-  - Stage 1 alone is 1.1x to 1.3x simdjson's own stage 1, timed with the bench's `stage1`
-    op, which is for profiling only. On twitterescaped it is 2.2x, because the standalone
-    stage 1 also checks escapes; parse does not.
+  - Stage 1 alone is 1.04x to 1.43x simdjson's own stage 1 (citm_catalog 1.04, canada
+    1.09, gsoc-2018 1.18, twitter 1.22, github_events 1.43; medians of 5, Round 2 code).
+    It is timed with the bench's `stage1` op, which calls simdjson's internals and is for
+    profiling only. On twitterescaped it is 2.22x, because the standalone stage 1 also
+    checks escapes; parse does not.
   - Stage 2's per-token work spills to the stack: about 30 values are live for about 26
     registers once the number and string helpers are inlined.
 - **canada parse (1.31x simdjson, 1.49x yyjson).** The number path is about 72% of stage
@@ -250,7 +258,7 @@ which cleverlang reserves for its standard library, so both routes run the vecto
   bound by instruction count, part of it constants rematerialized under register
   pressure.
 - **Roundtrip against yyjson (1.19x to 1.43x on five files).** On canada, `writeDouble` is
-  still half the writer's time. On twitter, string writing and the tape walk cost about
+  still about 70% of the writer's samples (37% of the roundtrip's; Round 2 code). On twitter, string writing and the tape walk cost about
   93 µs, against about 71 µs for yyjson's whole writer.
 
 ## Before this repository
