@@ -1,12 +1,21 @@
 package json
 
-// The value of the 8 digits `x` (little-endian, the first digit in the low byte): pairs,
-// then quadruples, then the eight, each step one multiply.
+// The value of the 8 digits `x` (little-endian, the first digit in the low byte):
+// Johnny Lee's multiply-shift form (3 multiplies, shorter dependency chain; law `eight_digits`).
 inline fun eightDigits(x: U64): U64 {
-  val d = x -% 0x3030_3030_3030_3030u64
-  val pairs = (d *% 10u64 +% (d >> 8)) & 0x00FF_00FF_00FF_00FFu64
-  val quads = (pairs *% 100u64 +% (pairs >> 16)) & 0x0000_FFFF_0000_FFFFu64
-  (quads *% 10000u64 +% (quads >> 32)) & 0xFFFF_FFFFu64
+  val a = ((x & 0x0F0F_0F0F_0F0F_0F0Fu64) *% 2561u64) >> 8
+  val b = ((a & 0x00FF_00FF_00FF_00FFu64) *% 6553601u64) >> 16
+  ((b & 0x0000_FFFF_0000_FFFFu64) *% 42949672960001u64) >> 32
+}
+
+// Nonzero iff any of the 4 bytes of `x` is not an ASCII digit '0'..'9' (law `not_digits32_swar`).
+inline fun notDigitsSwar32(x: U32): U32 =
+  ((x +% 0x4646_4646u32) | (x -% 0x3030_3030u32)) & 0x8080_8080u32
+
+// The value of the 4 digits `x` (little-endian, the first digit in the low byte; law `four_digits`).
+inline fun fourDigits(x: U32): U64 {
+  val a = ((x & 0x0F0F_0F0Fu32) *% 2561u32) >> 8
+  (((a & 0x00FF_00FFu32) *% 6553601u32) >> 16).toU64()
 }
 
 // ---- numbers: the nearest double (Eisel-Lemire) ----------------------------------------
@@ -426,132 +435,228 @@ inline fun eiselLemire(w: U64, qb: U64, neg: Bool): (U64, Bool) {
   (sign | (b << 52) | (m & 0xF_FFFF_FFFF_FFFF), true)
 }
 
-// The value of the first `c` (0 .. 7) digits of the 8 bytes `x` (the first in the low
-// byte): the rest shifted out and '0' digits shifted in ahead.
-inline fun firstDigits(x: U64, c: U64): U64 {
-  val k = c & 7
-  if (k == 0) { return 0 }
-  eightDigits((x << (64 - 8 * k)) | (0x3030_3030_3030_3030u64 >> (8 * k)))
-}
-
-// The run of digits at `p` of inp = buf[0 .. len) read once, 8 bytes at a time, scanned and
-// accumulated together into `w`: (the end, the new w, the number of digits), where a run
-// longer than 24 digits stops at 24 (the caller then takes the slow path). A digit read
-// from the padding after `len` is cut off.
-inline fun digitRun(buf: &Bytes, len: U64, p0: U64, w0: U64): (U64, U64, U64) {
-  // what the callers know, restated so that the body is total on its own (never taken)
-  if (p0 > len || buf.len < 64 || buf.len - 64 < len) { return (p0, w0, 0) }
-  var p = p0
-  var w = w0
-  var n = 0u64
-  for (k in 0u64 until 3) {
-    if (p > len) { break }
-    val x = buf.loadLe64(p)
-    var c = leadingDigits(x)
-    if (c > len - p) { c = len - p }
-    if (c == 8) {
-      w = w *% 100_000_000u64 +% eightDigits(x)
-      p = p + 8
-      n = n +% 8
-    } else {
-      w = w *% POW10[c & 7] +% firstDigits(x, c)
-      // c <= len - p here (the clamp above), so this never wraps
-      p = p +% c
-      n = n +% c
-      break
-    }
-  }
-  (p, w, n)
-}
-
 // The ends `fastNumber` gives instead of a number's end: no number there, a number beyond
-// the doubles, a number for the slow path (more than 19 digits).
+// the doubles, a number for the slow path (more than 19 digits, long exponent, or within
+// the final 64 bytes of the document).
 const NUM_BAD: U64 = 0xFFFF_FFFF_FFFF_FFFF
 const NUM_RANGE: U64 = 0xFFFF_FFFF_FFFF_FFFE
 const NUM_SLOW: U64 = 0
 
-// The number at `p` for the parse, in one pass (simdjson's way): (its end, its two tape
-// words), or NUM_BAD, NUM_RANGE, NUM_SLOW (`paddedNumberEnd` and `numberWords` take it).
-inline fun fastNumber(inp: &Bytes, buf: &Bytes, p0: U64): (U64, U64, U64) {
-  if (p0 >= inp.len || buf.len < 64 || buf.len - 64 < inp.len) { return (NUM_BAD, 0, 0) }
-  val len = inp.len
-  var p = p0
-  val neg = inp[p] == 45
-  if (neg) { p = p + 1 }
-  if (p >= len || !isDigit(inp[p])) { return (NUM_BAD, 0, 0) }
-  var w = 0u64
+// The number at `p0` (first byte `c0` already loaded by the caller) for the parse, in one
+// pass over a 64-byte view `v = buf[p0 .. p0 + 64)` strictly inside `inp[0 .. len)`: zero
+// per-byte end checks, zero `min(c, len - p)` clamps, and zero `POW10` table loads.
+// Short integer parts (1-3 digits, 100% of canada.json) run inline scalar; 4+ digit
+// integers (citm_catalog) and long fractions (canada) consume 8-digit then 4-digit SWAR
+// chunks plus 0-3 scalar tail digits. Anything in the last 64 bytes or past 19 digits
+// returns NUM_SLOW for the out-of-line slow path.
+// Helper over a 64-byte slice view `v = buf[p0 .. p0 + 64)` strictly inside `inp[0 .. len)`.
+inline fun fastNumber64(v: &Bytes, p0: U64, c0: U8): (U64, U64, U64) {
+  if (v.len < 64) { return (NUM_SLOW, 0, 0) }
+  val neg = c0 == 45
+  var q = if (neg) { 1u64 } else { 0u64 }
+  val d0 = v[q] -% 48
+  if (d0 > 9) { return (NUM_BAD, 0, 0) }
+  var w = d0.toU64()
+  q = q +% 1
   var nd = 0u64
-  if (inp[p] == 48) {
-    p = p + 1
-  } else {
-    val (e1, w1, n1) = digitRun(buf, len, p, 0)
-    p = e1
-    w = w1
-    nd = n1
+  var ch = v[q]
+  if (d0 != 0) {
+    nd = 1
+    val d1 = ch -% 48
+    if (d1 <= 9) {
+      w = w *% 10u64 +% d1.toU64()
+      q = q +% 1
+      nd = 2
+      ch = v[q]
+      val d2 = ch -% 48
+      if (d2 <= 9) {
+        w = w *% 10u64 +% d2.toU64()
+        q = q +% 1
+        nd = 3
+        ch = v[q]
+        if (ch -% 48 <= 9) {
+          // 4+ integer digits: 8-digit SWAR (up to 2x), 4-digit SWAR, then 0-3 scalar
+          val xi1 = v.loadLe64(q & 31)
+          if (notDigitsSwar(xi1) == 0) {
+            w = w *% 100_000_000u64 +% eightDigits(xi1)
+            q = (q +% 8) & 31
+            nd = nd +% 8
+            val xi2 = v.loadLe64(q & 31)
+            if (notDigitsSwar(xi2) == 0) {
+              w = w *% 100_000_000u64 +% eightDigits(xi2)
+              q = (q +% 8) & 31
+              nd = nd +% 8
+            }
+          }
+          if (nd <= 15) {
+            val xi4 = v.loadLe32(q & 31)
+            if (notDigitsSwar32(xi4) == 0) {
+              w = w *% 10_000u64 +% fourDigits(xi4)
+              q = (q +% 4) & 31
+              nd = nd +% 4
+            }
+          }
+          for (k in 0u64 until 4) {
+            val dk = v[q & 31] -% 48
+            if (dk > 9) { break }
+            w = w *% 10u64 +% dk.toU64()
+            q = (q +% 1) & 31
+            nd = nd +% 1
+          }
+          if (nd > 19 || v[q & 31] -% 48 <= 9) { return (NUM_SLOW, 0, 0) }
+          ch = v[q & 31]
+        }
+      }
+    }
   }
-  var integer = true
+  // Fast integer return when not followed by '.'
+  if (ch != 46) {
+    if (TERM[ch] == 1) {
+      if (!neg) {
+        if (w >= 0x8000_0000_0000_0000) { return (p0 +% q, word(117, 0), w) }
+        return (p0 +% q, word(108, 0), w)
+      }
+      if (w <= 0x8000_0000_0000_0000) { return (p0 +% q, word(108, 0), 0u64 -% w) }
+      return (NUM_SLOW, 0, 0)
+    }
+    if ((ch | 32) != 101) { return (NUM_BAD, 0, 0) }
+  }
+  // q <= 20 here
   var fd = 0u64
-  if (p < len && inp[p] == 46) {
-    p = p + 1
-    if (p >= len || !isDigit(inp[p])) { return (NUM_BAD, 0, 0) }
-    val (e2, w2, n2) = digitRun(buf, len, p, w)
-    p = e2
-    w = w2
-    fd = n2
-    integer = false
-  }
-  // nd, fd <= 24 (digitRun stops there)
-  if (nd +% fd > 19) { return (NUM_SLOW, 0, 0) }
-  var ex = 0u64
-  var exNeg = false
-  if (p < len && (inp[p] == 101 || inp[p] == 69)) {
-    integer = false
-    p = p + 1
-    if (p < len && (inp[p] == 43 || inp[p] == 45)) {
-      exNeg = inp[p] == 45
-      p = p + 1
+  if (ch == 46) {
+    val q0 = (q +% 1) & 31
+    if (q0 > 31) { return (NUM_SLOW, 0, 0) }
+    q = q0
+    if (v[q0] -% 48 > 9) { return (NUM_BAD, 0, 0) }
+    // Parallel 12+2/3 digit tree: xf1 (q0) and xf4 (q0+8) load & convert in parallel;
+    // tail 2-3 digits combine in one multiply instead of 5 serial multiplies on `w`.
+    val xf1 = v.loadLe64(q0)
+    val xf4 = v.loadLe32(q0 + 8)
+    if (notDigitsSwar(xf1) == 0 && notDigitsSwar32(xf4) == 0) {
+      val d8 = eightDigits(xf1)
+      val d4 = fourDigits(xf4)
+      val d12 = d8 *% 10_000u64 +% d4
+      val f1 = v[q0 + 12] -% 48
+      val f2 = v[q0 + 13] -% 48
+      val f3 = v[q0 + 14] -% 48
+      if (f1 <= 9 && f2 <= 9 && f3 <= 9) {
+        val tail3 = (f1.toU64() *% 100u64) +% (f2.toU64() *% 10u64) +% f3.toU64()
+        w = (w *% 1_000_000_000_000u64 +% d12) *% 1000u64 +% tail3
+        q = q0 + 15
+        fd = 15
+      } else if (f1 <= 9 && f2 <= 9) {
+        val tail2 = (f1.toU64() *% 10u64) +% f2.toU64()
+        w = (w *% 1_000_000_000_000u64 +% d12) *% 100u64 +% tail2
+        q = q0 + 14
+        fd = 14
+      } else if (f1 <= 9) {
+        w = (w *% 1_000_000_000_000u64 +% d12) *% 10u64 +% f1.toU64()
+        q = q0 + 13
+        fd = 13
+      } else {
+        w = w *% 1_000_000_000_000u64 +% d12
+        q = q0 + 12
+        fd = 12
+      }
+      if (q > 54) { return (NUM_SLOW, 0, 0) }
+      if (v[q] -% 48 <= 9) {
+        for (k in 0u64 until 4) {
+          if (q > 54) { return (NUM_SLOW, 0, 0) }
+          val fk = v[q] -% 48
+          if (fk > 9) { break }
+          w = w *% 10u64 +% fk.toU64()
+          q = q +% 1
+          fd = fd +% 1
+        }
+      }
+    } else {
+      if (notDigitsSwar(xf1) == 0) {
+        w = w *% 100_000_000u64 +% eightDigits(xf1)
+        q = q0 + 8
+        fd = 8
+      } else {
+        val xf4a = v.loadLe32(q)
+        if (notDigitsSwar32(xf4a) == 0) {
+          w = w *% 10_000u64 +% fourDigits(xf4a)
+          q = q0 + 4
+          fd = 4
+        }
+      }
+      if (q > 54) { return (NUM_SLOW, 0, 0) }
+      val f1 = v[q] -% 48
+      if (f1 <= 9) {
+        w = w *% 10u64 +% f1.toU64()
+        q = q +% 1
+        fd = fd +% 1
+        val f2 = v[q] -% 48
+        if (f2 <= 9) {
+          w = w *% 10u64 +% f2.toU64()
+          q = q +% 1
+          fd = fd +% 1
+          val f3 = v[q] -% 48
+          if (f3 <= 9) {
+            w = w *% 10u64 +% f3.toU64()
+            q = q +% 1
+            fd = fd +% 1
+          }
+        }
+      }
     }
-    if (p >= len || !isDigit(inp[p])) { return (NUM_BAD, 0, 0) }
-    for (k in 0u64 until len - p) {
-      if (p >= len || !isDigit(inp[p])) { break }
-      if (ex < 1000000) { ex = ex * 10 + (inp[p] -% 48).toU64() }
-      p = p + 1
-    }
-    if (ex > 1000000) { ex = 1000000 }
+    if (q > 58 || nd +% fd > 19 || v[q] -% 48 <= 9) { return (NUM_SLOW, 0, 0) }
+    ch = v[q]
   }
-  if (p < len && TERM[inp[p]] == 0) { return (NUM_BAD, 0, 0) }
-  if (integer) {
-    if (!neg) {
-      if (w >= 0x8000_0000_0000_0000) { return (p, word(117, 0), w) }
-      return (p, word(108, 0), w)
+  // q <= 44 here; compute decimal exponent (no-exponent is 99.99% of floats) and run one
+  // shared eiselLemire so clang keeps only a single copy in stage2Tape.
+  var qb = BIAS10 -% fd
+  if ((ch | 32) != 101) {
+    if (TERM[ch] == 0) { return (NUM_BAD, 0, 0) }
+  } else {
+    if (q > 54) { return (NUM_SLOW, 0, 0) }
+    q = q +% 1
+    var exNeg = false
+    if (v[q] == 43 || v[q] == 45) {
+      exNeg = v[q] == 45
+      q = q +% 1
     }
-    if (w <= 0x8000_0000_0000_0000) { return (p, word(108, 0), 0u64 -% w) }
+    val e0 = v[q] -% 48
+    if (e0 > 9) { return (NUM_BAD, 0, 0) }
+    var ex = e0.toU64()
+    q = q +% 1
+    for (k in 0u64 until 5) {
+      val ek = v[q & 63] -% 48
+      if (ek > 9) { break }
+      ex = ex *% 10u64 +% ek.toU64()
+      q = (q +% 1) & 63
+    }
+    if (v[q & 63] -% 48 <= 9) { return (NUM_SLOW, 0, 0) }
+    if (TERM[v[q & 63]] == 0) { return (NUM_BAD, 0, 0) }
+    qb = (if (exNeg) { BIAS10 -% ex } else { BIAS10 +% ex }) -% fd
   }
-  // ex <= 1000000 and fd <= 19 here: none of these wraps
-  val qb = (if (exNeg) { BIAS10 -% ex } else { BIAS10 +% ex }) -% fd
   val (bits, ok) = eiselLemire(w, qb, neg)
-  if (ok) { return (p, word(100, 0), bits) }
+  if (ok) { return (p0 +% q, word(100, 0), bits) }
   (NUM_RANGE, 0, 0)
+}
+
+inline fun fastNumber(buf: &Bytes, len: U64, p0: U64, c0: U8): (U64, U64, U64) {
+  if (p0 >= len || len - p0 < 64 || buf.len < len) { return (NUM_SLOW, 0, 0) }
+  fastNumber64(buf.sub(p0, 64), p0, c0)
 }
 
 // The number buf[p .. e) (valid; `numberEnd`'s ends) as its two tape words: an integer of
 // at most 20 digits that fits I64, or U64 above I64's range, exactly; anything else as the
 // nearest double (exact.clv, with `ws` its 2 BIG words of workspace). (w0, w1, false) when
-// it is beyond the doubles.
+// it is beyond the doubles. Shared by stage2Tape's slow path and standalone parseNumber
+// so clang keeps it out of line from stage2Tape.
 fun numberWords(buf: &Bytes, p: U64, e: U64, intEnd: U64, fracEnd: U64, ws: &mut Slice<U64>)
   : (U64, U64, Bool) {
-  if (p >= e || e > buf.len || buf.len - e < 8) { return (0, 0, false) }
+  if (p >= e || e > buf.len || intEnd < p || intEnd > e) { return (0, 0, false) }
   val neg = buf[p] == 45
   val q = if (neg) { p + 1 } else { p }
-  if (e == intEnd && e - q <= 20) {
-    // 19 digits always fit; with 20 the last step may overflow
+  if (e == intEnd && intEnd > q && intEnd - q <= 20) {
     var v = 0u64
     var big = false
-    if (e - q <= 19) {
-      v = digitsValue(buf, q, e)
-    } else {
-      v = digitsValue(buf, q, e - 1)
-      val dgt = (buf[e - 1] -% 48).toU64()
+    for (j in 0u64 until intEnd - q) {
+      val dgt = (buf[q + j] -% 48).toU64()
       if (v > 1844674407370955161 || (v == 1844674407370955161 && dgt > 5)) { big = true }
       v = v *% 10 +% dgt
     }
@@ -572,3 +677,15 @@ fun numberWords(buf: &Bytes, p: U64, e: U64, intEnd: U64, fracEnd: U64, ws: &mut
 // open byte << 32 | its tape index, and at 2d + 1 its count of members or elements; the
 // stack indices are taken modulo 2048, which changes nothing (d2 < 2048 by the depth
 // check) and lets every stack access go without a check.
+
+// Slow path for numbers (>19 digits, long exponent, final 64 bytes, or standalone parseNumber).
+// Shared by stage2Tape and parseNumber so clang keeps numberEnd + numberWords + exactDouble
+// completely out of line from stage2Tape. Returns (status, w0, w1) where status is JE_OK,
+// JE_NUMBER, or JE_NUMBER_RANGE.
+fun numberSlow(inp: &Bytes, p: U64, whole: Bool, ws: &mut Slice<U64>): (U64, U64, U64) {
+  val (e, intEnd, fracEnd) = numberEnd(inp, p)
+  if (e == NO_RESULT || (whole && e != inp.len)) { return (JE_NUMBER, 0, 0) }
+  val (w0, w1, ok) = numberWords(inp, p, e, intEnd, fracEnd, ws)
+  if (!ok) { return (JE_NUMBER_RANGE, 0, 0) }
+  (JE_OK, w0, w1)
+}

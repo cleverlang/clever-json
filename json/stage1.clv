@@ -2,9 +2,6 @@ package json
 
 // ---- stage 1: masks of one block --------------------------------------------------------
 
-// Bit i of the result is the xor of bits 0 .. i of `x`, by six shift-xors (simdjson 5.2's
-// arm64 kernel does the same; law prefix_xor: it equals the carry-less product by all ones,
-// PMULL, which measured 0.5 to 0.9% slower under parse in Round 3).
 inline fun prefixXor(x0: U64): U64 {
   var x = x0
   x = x ^ (x << 1)
@@ -15,7 +12,6 @@ inline fun prefixXor(x0: U64): U64 {
   x ^ (x << 32)
 }
 
-// The population count, written so that LLVM recognizes it (one CNT on NEON).
 inline fun ones(x: U64): U64 {
   val a = x -% ((x >> 1) & 0x5555_5555_5555_5555u64)
   val b = (a & 0x3333_3333_3333_3333u64) +% ((a >> 2) & 0x3333_3333_3333_3333u64)
@@ -23,30 +19,16 @@ inline fun ones(x: U64): U64 {
   (c *% 0x0101_0101_0101_0101u64) >> 56
 }
 
-// The whitespace of a block: space by a comparison, tab, line feed and carriage return by
-// a lookup of the byte itself (0xFF for them, 0 for the rest; every byte from 16 on reads
-// 0), whose 0 / 0xFF lanes `maskBits` packs with no test of the top bit.
 inline fun spaces(v: Vec<U8, 64>): U64 =
   maskBits(lookup16(Vec<U8, 16>(0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 0, 0), v)
       | v.eq(Vec<U8, 64>.splat(32)))
 
-// The masks of one block of 64 bytes: (op, ws), where op holds , : [ ] { } and ws the
-// whitespace (`spaces`). With the 0x20 bit set, [ and ] become { and }, and the four
-// operators have four different low nibbles: each is the entry of its low nibble in one
-// table, and every other entry has another low nibble, so no other byte equals its entry.
-// (0x0C and 0x1A also become operators this way; a control character outside a string
-// makes the text invalid whatever stage 1 calls it, and stage 2 rejects it by its byte.)
 inline fun classify(v: Vec<U8, 64>): (U64, U64) {
-  val ops = lookup16(Vec<U8, 16>(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 58, 123, 44, 125, 15, 0),
-    v & Vec<U8, 64>.splat(15))
-  (laneMask(ops.eq(v | Vec<U8, 64>.splat(32))), spaces(v))
+  val ops = lookup16(Vec<U8, 16>(255, 0, 44, 58, 0, 91, 93, 123, 125, 0, 0, 0, 0, 0, 0, 0),
+    (v +% Vec<U8, 64>.splat(3)) >> 4)
+  (laneMask(ops.eq(v)), spaces(v))
 }
 
-// The escaped characters (those after a backslash that is not itself escaped) of a block
-// with backslashes `bs`; `carry` is 1 when the block's first byte is escaped by the last
-// one. Returns (escaped, carry for the next block). simdjson's subtraction form: a
-// backslash run starting on an even bit, minus its start, leaves the code that marks every
-// second byte of the run and the byte after an odd run.
 inline fun escapeCode(bs: U64, carry: U64): U64 {
   val potential = bs & ~carry
   (((potential << 1) | ODD_BITS) -% potential) ^ ODD_BITS
@@ -55,28 +37,17 @@ inline fun escapedOf(bs: U64, carry: U64): U64 = escapeCode(bs, carry) ^ (bs | c
 inline fun escCarryOf(bs: U64, carry: U64): U64 = (escapeCode(bs, carry) & bs) >> 63
 inline fun escapes(bs: U64, carry: U64): (U64, U64) = (escapedOf(bs, carry), escCarryOf(bs, carry))
 
-// The strings of a block: (escaped, quote, inside, escape carry, inside carry). `quote`
-// holds the quotes that are not escaped; `inside` is set from an opening quote up to the
-// byte before its closing quote (a prefix xor of the quotes), and all ones in a string
-// that started in an earlier block, whose state `prevInside` (all ones or 0) carries.
+// Branchless escapes (simdjson arm64 SIMDJSON_SKIP_BACKSLASH_SHORT_CIRCUIT): 6 ALU ops,
+// zero branch mispredictions on documents with scattered backslashes.
 inline fun strings(v: Vec<U8, 64>, escCarry: U64, prevInside: U64)
   : (U64, U64, U64, U64, U64) {
-    // without a backslash only the carry is escaped (what the formula gives)
     val bs = laneMask(v.eq(Vec<U8, 64>.splat(BACKSLASH)))
-    var esc = escCarry
-    var carry = 0u64
-    if (bs != 0) {
-      val (e, c) = escapes(bs, escCarry)
-      esc = e
-      carry = c
-    }
+    val (esc, carry) = escapes(bs, escCarry)
     val quote = laneMask(v.eq(Vec<U8, 64>.splat(QUOTE))) & ~esc
     val inside = prefixXor(quote) ^ prevInside
     (esc, quote, inside, carry, 0u64 -% (inside >> 63))
   }
 
-// The escaped bytes of a block that are not one of " \ / b f n r t u, by two table
-// lookups as in `classify`: bit 0 is " and /, bit 1 \, bit 2 b f n, bit 3 r t u.
 fun badEscapes(v: Vec<U8, 64>, esc: U64): U64 {
   val lo = lookup16(Vec<U8, 16>(0, 0, 13, 0, 8, 8, 4, 0, 0, 0, 0, 0, 2, 0, 4, 1),
     v & Vec<U8, 64>.splat(15))
@@ -84,18 +55,10 @@ fun badEscapes(v: Vec<U8, 64>, esc: U64): U64 {
   esc & ~laneMask(Vec<U8, 64>.splat(0).lt(lo & hi))
 }
 
-// The surrogate state between `\u` escapes: NO_HIGH, or the position of the `u` that must
-// come next (a high surrogate's low half), or, for good, BAD_SURROGATE once a surrogate is
-// not half of a pair or BAD_ESCAPES once an escape is malformed.
 const NO_HIGH: U64 = 0xFFFF_FFFF_FFFF_FFFD
 const BAD_SURROGATE: U64 = 0xFFFF_FFFF_FFFF_FFFE
 const BAD_ESCAPES: U64 = 0xFFFF_FFFF_FFFF_FFFF
 
-// The `\u` escapes among `esc` (bit i at byte `base + i` of `inp`), in order: each must be
-// followed by four hexadecimal digits, and a surrogate must be half of a pair (RFC 8259 §7
-// allows lone ones; docs/DESIGN.md rejects them, as all four reference libraries do): a
-// high one (D800..DBFF) followed at once by an escaped low one (DC00..DFFF), whose `u` is 6
-// bytes after its own. `pending` is the state before the block; returns the state after.
 fun badHex(inp: &Bytes, v: Vec<U8, 64>, esc: U64, base: U64, pending: U64): U64 {
   var u = esc & laneMask(v.eq(Vec<U8, 64>.splat(117)))
   var st = pending
@@ -112,7 +75,6 @@ fun badHex(inp: &Bytes, v: Vec<U8, 64>, esc: U64, base: U64, pending: U64): U64 
       val x = hex4(inp, p + 1)
       val low = x >= 0xDC00 && x < 0xE000
       if (st != NO_HIGH) {
-        // a high one came last: this must be its low half
         st = if (st == p && low) { NO_HIGH } else { BAD_SURROGATE }
       } else if (low) {
         st = BAD_SURROGATE
@@ -124,83 +86,94 @@ fun badHex(inp: &Bytes, v: Vec<U8, 64>, esc: U64, base: U64, pending: U64): U64 
   st
 }
 
-// Eight positions `base + i` of the set bits `i` of `s`, from `out[o]` on; returns `s`
-// without them. Past its last set bit the positions are `base + 64` (overwritten later).
-inline fun eight(out: &mut Slice<U32>, o: U64, s0: U64, base: U32): U64 {
-  // flatten's view has 256 entries and o <= 56 (never taken)
-  if (out.len < 256 || o > 248) { return 0 }
+inline fun four(out: &mut Slice<U32>, o0: U64, s0: U64, base: U32): U64 {
+  if (out.len < 256 || o0 > 127) { return 0 }
+  val o = o0 & 127
   var s = s0
   out[o] = base +% tz(s).truncU32()
   s = s & (s -% 1u64)
-  out[o + 1] = base +% tz(s).truncU32()
+  out[o +% 1] = base +% tz(s).truncU32()
   s = s & (s -% 1u64)
-  out[o + 2] = base +% tz(s).truncU32()
+  out[o +% 2] = base +% tz(s).truncU32()
   s = s & (s -% 1u64)
-  out[o + 3] = base +% tz(s).truncU32()
-  s = s & (s -% 1u64)
-  out[o + 4] = base +% tz(s).truncU32()
-  s = s & (s -% 1u64)
-  out[o + 5] = base +% tz(s).truncU32()
-  s = s & (s -% 1u64)
-  out[o + 6] = base +% tz(s).truncU32()
-  s = s & (s -% 1u64)
-  out[o + 7] = base +% tz(s).truncU32()
+  out[o +% 3] = base +% tz(s).truncU32()
   s & (s -% 1u64)
 }
 
-// The positions `base + i` of the set bits `i` of `bits` (`cnt` of them, at most 64), in
-// order, at `out[0 ..]`, as simdjson writes them: eight always, eight more past 8, the rest
-// past 16 (a branch that is rarely taken instead of a loop whose length changes with every
-// block). Entries up to the next multiple of 8 are written too (as `base + 64`) and
-// overwritten later. `out` is a 256-entry view, so with `cnt` below 256 every index is in
-// range by the bounds (no check is left).
-inline fun flatten(out: &mut Slice<U32>, bits: U64, base: U32, cnt: U64) {
-  val s1 = eight(out, 0, bits, base)
-  // past 8 (and past 16) as the bits left, not `cnt`: LLVM folds the compares of a
-  // popcount into the multiply and computes the count twice
-  if (s1 != 0) {
-    val s2 = eight(out, 8, s1, base)
-    if (s2 != 0) {
-      var s = s2
-      for (g in 2u64 until (cnt +% 7) / 8) { s = eight(out, 8 * g, s, base) }
-    }
+inline fun two(out: &mut Slice<U32>, o0: U64, s0: U64, base: U32): U64 {
+  if (out.len < 256 || o0 > 127) { return 0 }
+  val o = o0 & 127
+  var s = s0
+  out[o] = base +% tz(s).truncU32()
+  s = s & (s -% 1u64)
+  out[o +% 1] = base +% tz(s).truncU32()
+  s & (s -% 1u64)
+}
+
+fun flattenTail(out: &mut Slice<U32>, o0: U64, s0: U64, base: U32) {
+  var s = s0
+  var o = o0 & 127
+  for (g in 0u64 until 16) {
+    if (s == 0) { break }
+    s = four(out, o, s, base)
+    o = (o +% 4) & 127
   }
 }
 
-// Stage 1 on one block `v` (= a, b, c, d) at byte `base`: writes the starts of its tokens
-// to `idx` from `n` on (`idx` is the caller's 256-entry view at `n`). Returns (count,
-// escape carry, inside carry, scalar carry, control characters in strings, bad escapes,
-// the surrogate state of `badHex`).
-inline fun block(inp: &Bytes, out: &mut Slice<U32>, v: Vec<U8, 64>, base: U64,
-  escCarry: U64, prevInside: U64, scalarCarry: U64, ctl0: U64, bad0: U64, high0: U64,
-  checkEscapes: Bool)
-  : (U64, U64, U64, U64, U64, U64, U64) {
+// Stepped 4 + 2 + 2 + 2 + 2 + 2 + out-of-line tail (matching simdjson arm64).
+inline fun flatten(out: &mut Slice<U32>, bits: U64, base: U32): U64 {
+  if (bits == 0) { return 0 }
+  val cnt = ones(bits)
+  var s = four(out, 0, bits, base)
+  if (s != 0) {
+    s = four(out, 4, s, base)
+    if (s != 0) {
+      s = four(out, 8, s, base)
+      if (s != 0) {
+        flattenTail(out, 12, s, base)
+      }
+    }
+  }
+  cnt
+}
+
+inline fun scanBlockParse(v: Vec<U8, 64>,
+  escCarry: U64, prevInside: U64, scalarCarry: U64, ctl0: U64)
+  : (U64, U64, U64, U64, U64) {
     val (esc, quote, inside, ec, ic) = strings(v, escCarry, prevInside)
     val (op, ws) = classify(v)
-    // a token starts at a structural character or at a scalar byte (anything else) that
-    // does not follow one; nothing starts inside a string but its opening quote
     val scalar = ~(op | ws)
     val nonQuote = scalar & ~quote
     val follows = (nonQuote << 1) | scalarCarry
     val starts = (op | (scalar & ~follows)) & ~(inside ^ quote)
-    val ctl = ctl0 | (laneMask(v.lt(Vec<U8, 64>.splat(32))) & inside)
+    var ctl = ctl0
+    if (inside != 0) { ctl = ctl | (laneMask(v.lt(Vec<U8, 64>.splat(32))) & inside) }
+    (starts, ec, ic, nonQuote >> 63, ctl)
+  }
+
+inline fun scanBlockVal(inp: &Bytes, v: Vec<U8, 64>, base: U64,
+  escCarry: U64, prevInside: U64, scalarCarry: U64, ctl0: U64, bad0: U64, high0: U64)
+  : (U64, U64, U64, U64, U64, U64, U64) {
+    val (esc, quote, inside, ec, ic) = strings(v, escCarry, prevInside)
+    val (op, ws) = classify(v)
+    val scalar = ~(op | ws)
+    val nonQuote = scalar & ~quote
+    val follows = (nonQuote << 1) | scalarCarry
+    val starts = (op | (scalar & ~follows)) & ~(inside ^ quote)
+    var ctl = ctl0
+    if (inside != 0) { ctl = ctl | (laneMask(v.lt(Vec<U8, 64>.splat(32))) & inside) }
     var bad = bad0
     var high = high0
-    if (checkEscapes && esc != 0) {
+    if (esc != 0) {
       bad = bad | badEscapes(v, esc)
       high = badHex(inp, v, esc, base, high)
     }
-    val cnt = ones(starts)
-    flatten(out, starts, base.truncU32(), cnt)
-    (cnt, ec, ic, nonQuote >> 63, ctl, bad, high)
+    (starts, ec, ic, nonQuote >> 63, ctl, bad, high)
   }
 
-// Stage 1: the start of every token of `inp`, in order, in `idx`, then `inp.len`. Returns
-// the number of tokens, or an error (`err`): UTF8, CONTROL (in a string), ESCAPE (when
-// `checkEscapes`; the parse checks them as it copies), UNCLOSED. `idx` has at least
-// inp.len + 320 entries (the caller checks): a block has at most 64 starts, so `n` never
-// passes 64 k; the test before each block's 256-entry view restates that for the checks.
-inline fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
+// 64-byte pipelined stage1, split cleanly on `checkEscapes` before the loop so parse runs
+// a compact loop with zero escape-check branches or live `bad`/`high` registers.
+fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
   if (idx.len < 320) { return err(JE_CAPACITY) }
   val room = idx.len - 256
   var n = 0u64
@@ -210,55 +183,91 @@ inline fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
   var ctl = 0u64
   var bad = 0u64
   var high = NO_HIGH
+  var prevStarts = 0u64
+  var prevBase = 0u32
   var previous = Vec<U8, 16>.splat(0)
   var incomplete = Vec<U8, 16>.splat(0)
   var utf8 = Vec<U8, 16>.splat(0)
-  for (k in 0u64 until inp.len / 64) {
-    if (n > room) { return err(JE_CAPACITY) }
-    val a = Vec<U8, 16>.loadLe(inp, 64 * k)
-    val b = Vec<U8, 16>.loadLe(inp, 64 * k + 16)
-    val cc = Vec<U8, 16>.loadLe(inp, 64 * k + 32)
-    val d = Vec<U8, 16>.loadLe(inp, 64 * k + 48)
-    val (c1, e1, i1, s1, t1, b1, h1) =
-      block(inp, idx.sub(n, 256), concat(concat(a, b), concat(cc, d)), 64 * k, escCarry,
-        inside, scalarCarry, ctl, bad, high, checkEscapes)
-    val (p1, q1, u1) = utf8Block(a, b, cc, d, previous, incomplete, utf8)
-    n = n + c1
-    escCarry = e1
-    inside = i1
-    scalarCarry = s1
-    ctl = t1
-    bad = b1
-    high = h1
-    previous = p1
-    incomplete = q1
-    utf8 = u1
+  val blocks = inp.len / 64
+  if (!checkEscapes) {
+    var ctlP = 0u64
+    for (k in 0u64 until blocks) {
+      val off = 64 * k
+      val a = Vec<U8, 16>.loadLe(inp, off)
+      val b = Vec<U8, 16>.loadLe(inp, off + 16)
+      val cc = Vec<U8, 16>.loadLe(inp, off + 32)
+      val d = Vec<U8, 16>.loadLe(inp, off + 48)
+      val (st1, e1, i1, s1, t1) =
+        scanBlockParse(concat(concat(a, b), concat(cc, d)), escCarry, inside, scalarCarry, ctlP)
+      val (p1, q1, u1) = utf8Block(a, b, cc, d, previous, incomplete, utf8)
+      if (n > room) { return err(JE_CAPACITY) }
+      n = n +% flatten(idx.sub(n, 256), prevStarts, prevBase)
+      prevStarts = st1
+      prevBase = off.truncU32()
+      escCarry = e1
+      inside = i1
+      scalarCarry = s1
+      ctlP = t1
+      previous = p1
+      incomplete = q1
+      utf8 = u1
+    }
+    ctl = ctlP
+  } else {
+    for (k in 0u64 until blocks) {
+      val off = 64 * k
+      val a = Vec<U8, 16>.loadLe(inp, off)
+      val b = Vec<U8, 16>.loadLe(inp, off + 16)
+      val cc = Vec<U8, 16>.loadLe(inp, off + 32)
+      val d = Vec<U8, 16>.loadLe(inp, off + 48)
+      val (st1, e1, i1, s1, t1, b1, h1) =
+        scanBlockVal(inp, concat(concat(a, b), concat(cc, d)), off, escCarry,
+          inside, scalarCarry, ctl, bad, high)
+      val (p1, q1, u1) = utf8Block(a, b, cc, d, previous, incomplete, utf8)
+      if (n > room) { return err(JE_CAPACITY) }
+      n = n +% flatten(idx.sub(n, 256), prevStarts, prevBase)
+      prevStarts = st1
+      prevBase = off.truncU32()
+      escCarry = e1
+      inside = i1
+      scalarCarry = s1
+      ctl = t1
+      bad = b1
+      high = h1
+      previous = p1
+      incomplete = q1
+      utf8 = u1
+    }
   }
-  // the last bytes in a block of spaces: the spaces end a number or a literal, start no
-  // token, and expose a UTF-8 character cut off by the end
-  val off = (inp.len / 64) * 64
+  val off = blocks * 64
   val count = inp.len - off
   if (count == 0) {
     utf8 = utf8 | incomplete
   } else {
-    if (n > room) { return err(JE_CAPACITY) }
     var tail: Array<U8, 64> = [32u8; 64]
     tail.sub(0, count).copyFrom(inp.sub(off, count))
     val a = Vec<U8, 16>.loadLe(tail, 0)
     val b = Vec<U8, 16>.loadLe(tail, 16)
     val cc = Vec<U8, 16>.loadLe(tail, 32)
     val d = Vec<U8, 16>.loadLe(tail, 48)
-    val (c1, e1, i1, s1, t1, b1, h1) =
-      block(inp, idx.sub(n, 256), concat(concat(a, b), concat(cc, d)), off, escCarry, inside,
-        scalarCarry, ctl, bad, high, checkEscapes)
+    val (st1, e1, i1, s1, t1, b1, h1) =
+      scanBlockVal(inp, concat(concat(a, b), concat(cc, d)), off, escCarry, inside,
+        scalarCarry, ctl, bad, high)
+    if (n > room) { return err(JE_CAPACITY) }
+    n = n +% flatten(idx.sub(n, 256), prevStarts, prevBase)
     val (p1, q1, u1) = utf8Block(a, b, cc, d, previous, incomplete, utf8)
-    n = n + c1
+    prevStarts = st1
+    prevBase = off.truncU32()
     inside = i1
     ctl = t1
-    bad = b1
-    high = h1
+    if (checkEscapes) {
+      bad = b1
+      high = h1
+    }
     utf8 = u1
   }
+  if (n > room) { return err(JE_CAPACITY) }
+  n = n +% flatten(idx.sub(n, 256), prevStarts, prevBase)
   if (n >= idx.len) { return err(JE_CAPACITY) }
   idx[n] = inp.len.truncU32()
   if (anyNonZero(utf8)) { return err(JE_UTF8) }
@@ -268,6 +277,3 @@ inline fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
   if (inside != 0) { return err(JE_UNCLOSED) }
   n
 }
-
-// Stage 1 for the parse, which checks the escapes as it copies the strings.
-fun stage1Parse(inp: &Bytes, idx: &mut Slice<U32>): U64 = stage1(inp, idx, false)

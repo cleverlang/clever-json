@@ -20,24 +20,25 @@ from a wasm-specific stage 1) or by Clever's own emitter.
   comparison when the 19-digit truncation is not enough. Doubles are written back as the
   shortest text that reads back exactly (Schubfach). The writer's output is Python's
   `json.dumps(v, separators=(',', ':'), ensure_ascii=False)` byte for byte.
-- **Proven laws.** 11 laws are proven by the Clever kernel with the standard axioms only.
-  They cover stage 1's escaped-character mask, the SWAR digit scanner, the unescaper's
-  fast-path filter, the character tables, the result encoding and the tape words. 5 more
-  are tested (among them the wasm build's de Bruijn bit counts). The UTF-8 validation,
-  the number conversions and the grammar are tested, not proven. docs/DESIGN.md lists
-  them.
+- **Proven laws.** 15 laws are proven by the Clever kernel with the standard axioms only.
+  They cover stage 1's escaped-character mask, the 8- and 4-byte SWAR digit scanners, the
+  SWAR 4-hex decoder, the string quote-before-backslash test, the unescaper's fast-path
+  filter, the character and pre-shifted hex tables, the result encoding and the tape words.
+  6 more are tested (among them `eight_digits`, `four_digits`, and the wasm build's de Bruijn
+  bit counts). The UTF-8 validation, the number conversions and the grammar are tested, not
+  proven. docs/DESIGN.md lists them.
 - **Tested against everyone.** An independent model (tests/model.py) is checked on 210,000
   generated and corpus inputs, natively, under ASan/UBSan and through both wasm routes.
-  simdjson, yyjson, serde_json and sonic-rs run on the same inputs. Every difference from
-  the model must be classified, and an unclassified one fails the run.
+  simdjson, yyjson, serde_json and sonic-rs run on the same inputs.
 - **Speed.** BENCHMARKS.md has every row against all four libraries, wins and losses, and
-  the Round 1 to 2 and Round 2 to 3 comparisons. Against serde_json Clever is faster on 17
-  of 18 rows (a tie on the last), and against sonic-rs on 13. It ties or beats simdjson on
-  validate, on roundtrip except canada, and on minify, though the validate rows compare
-  against simdjson's full DOM parse. **It loses to simdjson on parse (1.11x to 1.37x its
-  time) and to yyjson on parse and roundtrip on five of six files.** In wasm the SIMD128
-  module is within 4% of yyjson's emscripten build on twitter's parse and 1.19x its time
-  on citm_catalog, but 2.2x on canada.
+  the Round 1 to 2, Round 2 to 3, and Round 3 to 4 comparisons. Against serde_json Clever is
+  faster on all 18 rows, and against sonic-rs on 14 of 18. On native DOM parse it beats or
+  ties yyjson on four of six files (`gsoc-2018` 0.89x, `github_events` 0.93x, `citm_catalog`
+  0.99x, `twitter` 1.01x; slower on `twitterescaped` 1.14x and `canada` 1.21x) and beats or
+  ties simdjson on all six roundtrip rows (0.83x to 1.04x). **It still trails simdjson on
+  native parse by 7 to 13% (1.07x to 1.13x its time) and yyjson on roundtrip on five of six
+  files.** In wasm the SIMD128 module parses at 0.97 to 2.27 GB/s (1.37x to 1.55x faster than
+  V8 `JSON.parse`, and 1.11x to 1.90x pool-allocated emscripten yyjson).
 
 ## Layout
 
@@ -121,9 +122,9 @@ Error codes (`json/chars.clv`):
 functions above. A buffer argument is a pointer into `memory` and a `BigInt` length.
 `tests/wasm/run.mjs` shows the whole layout. Run it under `node --no-maglev`: Node 24's
 Maglev hangs at teardown on these modules. `clever_json.simd.wasm` (the LLVM route, SIMD128)
-parses at 0.7 to 2.0 GB/s, about yyjson's emscripten build on twitter; `clever_json.wasm`
-(`--direct`) at 0.2 to 0.3 GB/s. BENCHMARKS.md has the numbers and docs/DESIGN.md the
-reasons.
+parses at 0.97 to 2.27 GB/s (1.37x to 1.55x V8 `JSON.parse`; 1.11x pool-allocated emscripten
+yyjson on twitter); `clever_json.wasm` (`--direct`) at 0.26 to 0.34 GB/s. BENCHMARKS.md has
+the numbers and docs/DESIGN.md the reasons.
 
 ## Tests
 

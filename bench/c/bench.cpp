@@ -71,11 +71,11 @@ static int timeit(const std::string &lib, const std::string &op, const std::stri
   std::vector<uint8_t> yypool(yymax + 4096);
   yyjson_alc alc;
   yyjson_alc_pool_init(&alc, yypool.data(), yypool.size());
-  std::vector<uint8_t> yyout(2 * n + 64);
   size_t yywmax = 2 * n + 4096;
   std::vector<uint8_t> yywpool(yywmax * 2);
   yyjson_alc walc;
   yyjson_alc_pool_init(&walc, yywpool.data(), yywpool.size());
+  const char *yylast = nullptr;
 
   auto once = [&]() -> uint64_t {
     if (lib == "clever") {
@@ -130,7 +130,7 @@ static int timeit(const std::string &lib, const std::string &op, const std::stri
         size_t len = 0;
         char *o = yyjson_write_opts(d, 0, &walc, &len, nullptr);
         if (!o) return 0;
-        memcpy(yyout.data(), o, len < yyout.size() ? len : yyout.size());
+        yylast = o;
         return len;
       }
     }
@@ -142,7 +142,7 @@ static int timeit(const std::string &lib, const std::string &op, const std::stri
     if (lib == "clever" && op == "parse") return fnv(w.tape.data(), 8 * r);
     if (lib == "clever" && op == "roundtrip") return fnv(w.out.data(), r);
     if (lib == "simdjson" && op == "minify") return fnv(smin.data(), r);
-    if (lib == "yyjson" && op == "roundtrip") return fnv(yyout.data(), r < yyout.size() ? r : yyout.size());
+    if (lib == "yyjson" && op == "roundtrip") return yylast ? fnv(yylast, r) : 0;
     return r;
   };
   uint64_t first = once(), want = digest(first);

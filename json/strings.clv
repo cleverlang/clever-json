@@ -43,6 +43,96 @@ const ESC: Array<U8, 256> = [
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
 
+const HEX_S12: Array<U32, 256> = [
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  0, 4096, 8192, 12288, 16384, 20480, 24576, 28672, 32768, 36864, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 40960, 45056, 49152, 53248, 57344, 61440, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 40960, 45056, 49152, 53248, 57344, 61440, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536
+]
+const HEX_S8: Array<U32, 256> = [
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  0, 256, 512, 768, 1024, 1280, 1536, 1792, 2048, 2304, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 2560, 2816, 3072, 3328, 3584, 3840, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 2560, 2816, 3072, 3328, 3584, 3840, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536
+]
+const HEX_S4: Array<U32, 256> = [
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 160, 176, 192, 208, 224, 240, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 160, 176, 192, 208, 224, 240, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536
+]
+const HEX_S0: Array<U32, 256> = [
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 10, 11, 12, 13, 14, 15, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 10, 11, 12, 13, 14, 15, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536,
+  65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536, 65536
+]
+
+// Four ASCII hex digits loaded as little-endian U32 -> 16-bit code point, or 0x10000 when
+// any byte is not in '0'..'9', 'A'..'F', 'a'..'f'. Zero table loads, no cross-byte borrows
+// or carries (law `hex4_swar`, proven by bv over all 2^32 inputs).
+inline fun hex4Swar(w: U32): U64 {
+  val isDig = ~(w +% 0x4646_4646u32) & (w +% 0x5050_5050u32)
+  val wl = w | 0x2020_2020u32
+  val isAf = ~(wl +% 0x1919_1919u32) & (wl +% 0x1F1F_1F1Fu32)
+  val a = (w >> 6) & 0x0101_0101u32
+  val nib = (w & 0x0F0F_0F0Fu32) +% a +% (a << 3)
+  val t = ((nib & 0x000F_000Fu32) << 4) | ((nib >> 8) & 0x000F_000Fu32)
+  if ((w & 0x8080_8080u32) != 0 || ((isDig | isAf) & 0x8080_8080u32) != 0x8080_8080u32) {
+    0x10000u64
+  } else {
+    (((t & 0xFFu32) << 8) | (t >> 16)).toU64()
+  }
+}
+
 // Writes code point `cp` (below 0x110000, not a surrogate) as UTF-8 at `d`; returns the
 // number of bytes.
 inline fun putUtf8(strs: &mut Bytes, d: U64, cp: U64): U64 {
@@ -58,99 +148,60 @@ inline fun putUtf8(strs: &mut Bytes, d: U64, cp: U64): U64 {
     return 2
   }
   if (cp < 0x10000) {
-    strs[d] = (0xE0u64 | (cp >> 12)).truncU8()
-    strs[d + 1] = (0x80u64 | ((cp >> 6) & 63)).truncU8()
-    strs[d + 2] = (0x80u64 | (cp & 63)).truncU8()
+    val out3 = (0xE0u64 | (cp >> 12))
+      | ((0x80u64 | ((cp >> 6) & 63)) << 8)
+      | ((0x80u64 | (cp & 63)) << 16)
+    strs.storeLe32(d, out3.truncU32())
     return 3
   }
-  strs[d] = (0xF0u64 | (cp >> 18)).truncU8()
-  strs[d + 1] = (0x80u64 | ((cp >> 12) & 63)).truncU8()
-  strs[d + 2] = (0x80u64 | ((cp >> 6) & 63)).truncU8()
-  strs[d + 3] = (0x80u64 | (cp & 63)).truncU8()
+  val out4 = (0xF0u64 | (cp >> 18))
+    | ((0x80u64 | ((cp >> 12) & 63)) << 8)
+    | ((0x80u64 | ((cp >> 6) & 63)) << 16)
+    | ((0x80u64 | (cp & 63)) << 24)
+  strs.storeLe32(d, out4.truncU32())
   4
 }
 
-// One `\u` escape at buf[e] (a backslash, then `u`; `e + 5 < len` is the caller's), or a
-// surrogate pair from there, written as UTF-8 at strs[dst] (4 bytes of room are the
-// caller's): (the offset after it in buf, the offset after it in strs), the first an error
-// (ESCAPE, SURROGATE) when it is not one. Each four digits by one pass of HEX lookups,
-// giving the value and whether every digit is one. One exit.
-inline fun uEscape(buf: &Bytes, len: U64, e: U64, strs: &mut Bytes, dst: U64): (U64, U64) {
-  var rs = err(JE_ESCAPE)
-  var rd = dst
-  if (e < len && len - e > 5 && buf.len >= 64 && buf.len - 64 >= len) {
-    val h0 = HEX[buf[e + 2]]
-    val h1 = HEX[buf[e + 3]]
-    val h2 = HEX[buf[e + 4]]
-    val h3 = HEX[buf[e + 5]]
-    val u = (h0.toU64() << 12) | (h1.toU64() << 8) | (h2.toU64() << 4) | h3.toU64()
-    if ((h0 | h1 | h2 | h3) >= 16) {
-      rs = err(JE_ESCAPE)
-    } else if (u >= 0xDC00 && u < 0xE000) {
-      rs = err(JE_SURROGATE)
-    } else if (u >= 0xD800 && u < 0xDC00) {
-      // a high surrogate: an escaped low one must follow, inside the document
-      if (len - e <= 11 || buf[e + 6] != BACKSLASH || buf[e + 7] != 117) {
-        rs = err(JE_SURROGATE)
-      } else {
-        val g0 = HEX[buf[e + 8]]
-        val g1 = HEX[buf[e + 9]]
-        val g2 = HEX[buf[e + 10]]
-        val g3 = HEX[buf[e + 11]]
-        val w = (g0.toU64() << 12) | (g1.toU64() << 8) | (g2.toU64() << 4) | g3.toU64()
-        if ((g0 | g1 | g2 | g3) >= 16) {
-          rs = err(JE_ESCAPE)
-        } else if (w < 0xDC00 || w >= 0xE000) {
-          rs = err(JE_SURROGATE)
-        } else {
-          rd = dst + putUtf8(strs, dst, 0x10000 + ((u - 0xD800) << 10) + (w - 0xDC00))
-          rs = e + 12
-        }
-      }
-    } else {
-      rd = dst + putUtf8(strs, dst, u)
-      rs = e + 6
-    }
-  }
-  (rs, rd)
-}
-
-// Copies the string whose opening quote is at `p` of the document buf[0 .. len) to `strs`
-// at `o`, unescaped, as its length (U32 LE), its bytes and a 0. Returns the offset after
-// it, or an error: ESCAPE (the parse checks the escapes here, not in stage 1), SURROGATE
-// (a `\u` surrogate that is not half of a pair, docs/DESIGN.md), CAPACITY. 32 bytes at a
-// time: each block is stored whole and the output advances to its first quote or
-// backslash, so `buf` needs 64 bytes of padding after the document (the caller checks) and
-// `strs` 64 bytes of room past the last string. The output never outruns the input (an
-// escape is never shorter than what it stands for), so with strs at 2 len + 64 bytes the
-// room test before each block never fails; it is what makes every store's check go.
-inline fun copyString(buf: &Bytes, len: U64, p: U64, strs: &mut Bytes, o: U64): U64 {
-  if (buf.len < 64 || buf.len - 64 < len || p >= len || strs.len < 64 || o > strs.len - 64) {
+// Out-of-line escape handler, called when `copyString` encounters a backslash before a
+// closing quote at `src` (already copied 32 bytes into `dst`, with mask `bs0`/`q0`).
+fun copyStringEscape(buf: &Bytes, len: U64, src0: U64, strs: &mut Bytes, o: U64, dst0: U64,
+  bs0: U64, q0: U64): U64 {
+  if (buf.len < 64 || buf.len - 64 < len || src0 > len || strs.len < 64 || o > strs.len - 64
+      || dst0 > strs.len - 64 || dst0 < o + 4) {
     return err(JE_CAPACITY)
   }
   val room = strs.len - 64
-  var src = p + 1
-  var dst = o + 4
-  // each step moves `src` by at least 2 or returns, so len - p steps suffice
-  for (step in 0u64 until len - p) {
+  var src = src0
+  var dst = dst0
+  var bs = bs0
+  var q = q0
+  var haveFirst = true
+  for (step in 0u64 until len - src0 + 1) {
     if (src >= len) { break }
     if (dst > room) { return err(JE_CAPACITY) }
-    val v = Vec<U8, 32>.loadLe(buf, src)
-    v.storeLe(strs, dst)
-    val m = laneMask(v.eq(Vec<U8, 32>.splat(QUOTE)) | v.eq(Vec<U8, 32>.splat(BACKSLASH)))
-    if (m == 0) {
+    if (!haveFirst) {
+      val v = Vec<U8, 32>.loadLe(buf, src)
+      v.storeLe(strs, dst)
+      val m = laneMask(concat(v.eq(Vec<U8, 32>.splat(BACKSLASH)), v.eq(Vec<U8, 32>.splat(QUOTE))))
+      bs = m & 0xFFFF_FFFFu64
+      q = m >> 32
+    }
+    haveFirst = false
+    if (((bs -% 1u64) & q) != 0) {
+      val j = tz(q) & 31
+      val end = dst + j
+      strs.storeLe32(o, (end -% o -% 4).truncU32())
+      strs[end] = 0
+      return end + 1
+    }
+    if (bs == 0) {
       src = src + 32
       dst = dst + 32
     } else {
-      val j = tz(m) & 31
+      val j = tz(bs) & 31
       dst = dst + j
       val e = src + j
-      if (buf[e] == QUOTE) {
-        // dst >= o + 4: only added to
-        strs.storeLe32(o, (dst -% o -% 4).truncU32())
-        strs[dst] = 0
-        return dst + 1
-      }
+      if (e >= len || len - e < 2) { return err(JE_ESCAPE) }
       val c = buf[e + 1]
       if (c != 117) {
         val x = ESC[c]
@@ -159,24 +210,125 @@ inline fun copyString(buf: &Bytes, len: U64, p: U64, strs: &mut Bytes, o: U64): 
         dst = dst + 1
         src = e + 2
       } else {
-        // this escape, then any that follow at once (a run of them, as in escaped text)
-        // without reloading the block
         var at = e
-        var more = true
-        for (r in 0u64 until 32) {
-          if (!more) { break }
+        for (r in 0u64 until len - src0 + 1) {
           if (dst > room) { return err(JE_CAPACITY) }
-          if (at >= len || len - at <= 5) { return err(JE_ESCAPE) }
-          val (s2, d2) = uEscape(buf, len, at, strs, dst)
-          if (isError(s2)) { return s2 }
-          dst = d2
-          at = s2
-          more = at < len && buf[at] == BACKSLASH && buf[at + 1] == 117
+          if (at >= len || len - at < 6) { return err(JE_ESCAPE) }
+          val u = (HEX_S12[buf[at + 2]] | HEX_S8[buf[at + 3]] | HEX_S4[buf[at + 4]] | HEX_S0[buf[at + 5]]).toU64()
+          if (u >= 0x10000) { return err(JE_ESCAPE) }
+          if (u >= 0x800 && (u & 0xF800) != 0xD800) {
+            val out3 = (0xE0u64 | (u >> 12))
+              | ((0x80u64 | ((u >> 6) & 63)) << 8)
+              | ((0x80u64 | (u & 63)) << 16)
+            strs.storeLe32(dst, out3.truncU32())
+            dst = dst + 3
+            at = at + 6
+          } else if (u < 0x800) {
+            if (u < 0x80) {
+              strs[dst] = u.truncU8()
+              dst = dst + 1
+            } else {
+              strs[dst] = (0xC0u64 | (u >> 6)).truncU8()
+              strs[dst + 1] = (0x80u64 | (u & 63)).truncU8()
+              dst = dst + 2
+            }
+            at = at + 6
+          } else if (u >= 0xDC00) {
+            return err(JE_SURROGATE)
+          } else {
+            if (len - at < 12 || buf.loadLe16(at + 6) != 0x755Cu16) { return err(JE_SURROGATE) }
+            val w = (HEX_S12[buf[at + 8]] | HEX_S8[buf[at + 9]] | HEX_S4[buf[at + 10]] | HEX_S0[buf[at + 11]]).toU64()
+            if (w >= 0x10000) { return err(JE_ESCAPE) }
+            if (w < 0xDC00 || w >= 0xE000) { return err(JE_SURROGATE) }
+            val cp = 0x10000u64 +% ((u -% 0xD800u64) << 10) +% (w -% 0xDC00u64)
+            val out4 = (0xF0u64 | (cp >> 18))
+              | ((0x80u64 | ((cp >> 12) & 63)) << 8)
+              | ((0x80u64 | ((cp >> 6) & 63)) << 16)
+              | ((0x80u64 | (cp & 63)) << 24)
+            strs.storeLe32(dst, out4.truncU32())
+            dst = dst + 4
+            at = at + 12
+          }
+          if (at >= len || len - at < 2 || buf.loadLe16(at) != 0x755Cu16) { break }
+        }
+        if (at < len && buf[at] == QUOTE) {
+          if (dst > room) { return err(JE_CAPACITY) }
+          strs.storeLe32(o, (dst -% o -% 4).truncU32())
+          strs[dst] = 0
+          return dst + 1
         }
         src = at
       }
     }
   }
-  // not reached: stage 1 found the closing quote
+  err(JE_UNCLOSED)
+}
+
+// Fast key copy: 1st 32B inline (99%+ of keys), anything longer or escaped calls copyStringEscape.
+inline fun copyStringKey(buf: &Bytes, len: U64, p: U64, strs: &mut Bytes, o: U64): U64 {
+  if (buf.len < 64 || buf.len - 64 < len || p >= len || strs.len < 64 || o > strs.len - 64) {
+    return err(JE_CAPACITY)
+  }
+  val v = Vec<U8, 32>.loadLe(buf, p + 1)
+  v.storeLe(strs, o + 4)
+  val m = laneMask(concat(v.eq(Vec<U8, 32>.splat(BACKSLASH)), v.eq(Vec<U8, 32>.splat(QUOTE))))
+  val bs = m & 0xFFFF_FFFFu64
+  val q = m >> 32
+  if (((bs -% 1u64) & q) != 0) {
+    val j = tz(q) & 31
+    strs.storeLe32(o, j.truncU32())
+    strs[o + 4 + j] = 0
+    return o + 5 + j
+  }
+  copyStringEscape(buf, len, p + 1, strs, o, o + 4, bs, q)
+}
+
+// Fast value copy: unescaped strings of ANY length stay inline in a tight 32-byte SIMD loop
+// (avoiding call/spill overhead on 32-200B URLs in github_events, twitter, gsoc-2018); only
+// strings with an actual backslash call out-of-line `copyStringEscape`.
+inline fun copyString(buf: &Bytes, len: U64, p: U64, strs: &mut Bytes, o: U64): U64 {
+  if (buf.len < 64 || buf.len - 64 < len || p >= len || strs.len < 64 || o > strs.len - 64) {
+    return err(JE_CAPACITY)
+  }
+  // Peeled first 32 bytes: zero loop setup on <32B strings.
+  val v0 = Vec<U8, 32>.loadLe(buf, p + 1)
+  v0.storeLe(strs, o + 4)
+  val m0 = laneMask(concat(v0.eq(Vec<U8, 32>.splat(BACKSLASH)), v0.eq(Vec<U8, 32>.splat(QUOTE))))
+  val bs0 = m0 & 0xFFFF_FFFFu64
+  val q0 = m0 >> 32
+  if (((bs0 -% 1u64) & q0) != 0) {
+    val j = tz(q0) & 31
+    strs.storeLe32(o, j.truncU32())
+    strs[o + 4 + j] = 0
+    return o + 5 + j
+  }
+  if (bs0 != 0) {
+    return copyStringEscape(buf, len, p + 1, strs, o, o + 4, bs0, q0)
+  }
+  // Unescaped string >= 32 bytes: stay inline stepping 32 bytes at a time.
+  val room = strs.len - 64
+  var src = p + 33
+  var dst = o + 36
+  for (step in 0u64 until (len - p) / 32 + 2) {
+    if (src >= len) { return err(JE_UNCLOSED) }
+    if (dst > room) { return err(JE_CAPACITY) }
+    val v = Vec<U8, 32>.loadLe(buf, src)
+    v.storeLe(strs, dst)
+    val m = laneMask(concat(v.eq(Vec<U8, 32>.splat(BACKSLASH)), v.eq(Vec<U8, 32>.splat(QUOTE))))
+    val bs = m & 0xFFFF_FFFFu64
+    val q = m >> 32
+    if (((bs -% 1u64) & q) != 0) {
+      val j = tz(q) & 31
+      val end = dst + j
+      strs.storeLe32(o, (end -% o -% 4).truncU32())
+      strs[end] = 0
+      return end + 1
+    }
+    if (bs != 0) {
+      return copyStringEscape(buf, len, src, strs, o, dst, bs, q)
+    }
+    src = src + 32
+    dst = dst + 32
+  }
   err(JE_UNCLOSED)
 }

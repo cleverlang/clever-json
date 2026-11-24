@@ -34,7 +34,8 @@ let f = ops[op];
 const text = doc.toString("utf8");
 if (op === "JSON.parse") f = () => JSON.parse(text);
 const first = f();
-if (op !== "JSON.parse" && ex.clever_json_is_error(first) && op !== "validate") throw new Error("op failed");
+if (op === "validate" && first !== 0n) throw new Error(`validate failed: ${first}`);
+if (op !== "JSON.parse" && op !== "validate" && ex.clever_json_is_error(first)) throw new Error("op failed");
 for (let k = 0; k < 3; k++) f();
 const iters = Number(itersArg), times = [];
 for (let r = 0; r < Number(roundsArg); r++) {

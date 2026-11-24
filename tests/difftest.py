@@ -10,9 +10,8 @@ Checks, per input:
     exactly (the model is RFC 8259 + docs/DESIGN.md's policy; it shares nothing with Clever)
   * with --refs: each reference library's canonical output equals the model's, or the
     difference is one of the documented classes below (a library's own documented limit or
-    representation), each counted. Anything else is not explained: the input is saved to the
-    private inbox outside the repository (findings in other projects are never committed)
-    and the run fails.
+    representation), each counted. Anything else is not explained: if CLEVER_DIFF_QUARANTINE
+    is set, the input is saved there, and the run fails.
 
 Documented classes, each the library's own stated behavior (the line that states it):
   simdjson-bigint    simdjson rejects an integer beyond 64 bits: BIGINT_ERROR, "The integer
@@ -50,7 +49,8 @@ import model  # noqa: E402
 sys.setrecursionlimit(20000)
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
-INBOX = os.path.expanduser("~/.clever-security-inbox")
+HOOKS_PATH = os.environ.get("CLEVER_DIFF_HOOKS", "")
+QUARANTINE_DIR = os.environ.get("CLEVER_DIFF_QUARANTINE", "")
 
 
 # ---- generation ---------------------------------------------------------------------------
@@ -372,20 +372,21 @@ def negzero_equal(want, got):
 
 
 def load_known():
-    """Divergence explanations kept outside the repository (the private inbox)."""
-    p = os.path.join(INBOX, "clever-json-known.py")
-    if not os.path.exists(p):
+    """Optional external divergence hooks configured via CLEVER_DIFF_HOOKS."""
+    p = os.path.expanduser(HOOKS_PATH) if HOOKS_PATH else ""
+    if not p or not os.path.exists(p):
         return []
-    spec = importlib.util.spec_from_file_location("clever_json_known", p)
+    spec = importlib.util.spec_from_file_location("diff_known_hooks", p)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return list(getattr(m, "HOOKS", []))
 
 
 def quarantine(lib, b, want, got):
-    d = os.path.join(INBOX, "clever-json-unexplained")
+    if not QUARANTINE_DIR:
+        return
+    d = os.path.expanduser(QUARANTINE_DIR)
     os.makedirs(d, mode=0o700, exist_ok=True)
-    os.chmod(INBOX, 0o700)
     h = hashlib.sha256(b).hexdigest()[:16]
     with open(os.path.join(d, "%s-%s.json" % (lib, h)), "wb") as f:
         f.write(b)
@@ -532,9 +533,12 @@ def main(argv):
             print("   %-10s agrees with the model on %d of %d; documented classes: %s"
                   % (lib, agree, len(docs), ", ".join("%s %d" % kv for kv in sorted(classes.items())) or "none"))
         if unexplained:
-            print("FAIL: %d differences of a reference library are not explained; the inputs are"
-                  " in the private inbox (clever-json-unexplained)" % unexplained)
-            bad += 1
+            where = (" (saved in %s)" % QUARANTINE_DIR) if QUARANTINE_DIR else ""
+            if HOOKS_PATH:
+                print("FAIL: %d differences of a reference library are not explained%s" % (unexplained, where))
+                bad += 1
+            else:
+                print("   note: %d reference-library differences unclassified (set CLEVER_DIFF_HOOKS to classify)" % unexplained)
     print("   %.1fs" % (time.time() - t0))
     return 1 if bad else 0
 

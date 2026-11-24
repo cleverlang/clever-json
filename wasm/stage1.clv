@@ -209,7 +209,7 @@ inline fun block(inp: &Bytes, out: &mut Slice<U32>, v: Vec<U8, 64>, base: U64,
 // `checkEscapes`; the parse checks them as it copies), UNCLOSED. `idx` has at least
 // inp.len + 320 entries (the caller checks): a block has at most 64 starts, so `n` never
 // passes 64 k; the test before each block's 256-entry view restates that for the checks.
-inline fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
+fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
   if (idx.len < 320) { return err(JE_CAPACITY) }
   val room = idx.len - 256
   var n = 0u64
@@ -222,26 +222,48 @@ inline fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
   var previous = Vec<U8, 16>.splat(0)
   var incomplete = Vec<U8, 16>.splat(0)
   var utf8 = Vec<U8, 16>.splat(0)
-  for (k in 0u64 until inp.len / 64) {
-    if (n > room) { return err(JE_CAPACITY) }
-    val a = Vec<U8, 16>.loadLe(inp, 64 * k)
-    val b = Vec<U8, 16>.loadLe(inp, 64 * k + 16)
-    val cc = Vec<U8, 16>.loadLe(inp, 64 * k + 32)
-    val d = Vec<U8, 16>.loadLe(inp, 64 * k + 48)
-    val (c1, e1, i1, s1, t1, b1, h1) =
-      block(inp, idx.sub(n, 256), concat(concat(a, b), concat(cc, d)), 64 * k, escCarry,
-        inside, scalarCarry, ctl, bad, high, checkEscapes)
-    val (p1, q1, u1) = utf8Block(a, b, cc, d, previous, incomplete, utf8)
-    n = n + c1
-    escCarry = e1
-    inside = i1
-    scalarCarry = s1
-    ctl = t1
-    bad = b1
-    high = h1
-    previous = p1
-    incomplete = q1
-    utf8 = u1
+  if (!checkEscapes) {
+    for (k in 0u64 until inp.len / 64) {
+      if (n > room) { return err(JE_CAPACITY) }
+      val a = Vec<U8, 16>.loadLe(inp, 64 * k)
+      val b = Vec<U8, 16>.loadLe(inp, 64 * k + 16)
+      val cc = Vec<U8, 16>.loadLe(inp, 64 * k + 32)
+      val d = Vec<U8, 16>.loadLe(inp, 64 * k + 48)
+      val (c1, e1, i1, s1, t1, b1, h1) =
+        block(inp, idx.sub(n, 256), concat(concat(a, b), concat(cc, d)), 64 * k, escCarry,
+          inside, scalarCarry, ctl, 0u64, NO_HIGH, false)
+      val (p1, q1, u1) = utf8Block(a, b, cc, d, previous, incomplete, utf8)
+      n = n + c1
+      escCarry = e1
+      inside = i1
+      scalarCarry = s1
+      ctl = t1
+      previous = p1
+      incomplete = q1
+      utf8 = u1
+    }
+  } else {
+    for (k in 0u64 until inp.len / 64) {
+      if (n > room) { return err(JE_CAPACITY) }
+      val a = Vec<U8, 16>.loadLe(inp, 64 * k)
+      val b = Vec<U8, 16>.loadLe(inp, 64 * k + 16)
+      val cc = Vec<U8, 16>.loadLe(inp, 64 * k + 32)
+      val d = Vec<U8, 16>.loadLe(inp, 64 * k + 48)
+      val (c1, e1, i1, s1, t1, b1, h1) =
+        block(inp, idx.sub(n, 256), concat(concat(a, b), concat(cc, d)), 64 * k, escCarry,
+          inside, scalarCarry, ctl, bad, high, true)
+      val (p1, q1, u1) = utf8Block(a, b, cc, d, previous, incomplete, utf8)
+      n = n + c1
+      escCarry = e1
+      inside = i1
+      scalarCarry = s1
+      ctl = t1
+      bad = b1
+      high = h1
+      previous = p1
+      incomplete = q1
+      utf8 = u1
+    }
   }
   // the last bytes in a block of spaces: the spaces end a number or a literal, start no
   // token, and expose a UTF-8 character cut off by the end
@@ -277,6 +299,3 @@ inline fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
   if (inside != 0) { return err(JE_UNCLOSED) }
   n
 }
-
-// Stage 1 for the parse, which checks the escapes as it copies the strings.
-fun stage1Parse(inp: &Bytes, idx: &mut Slice<U32>): U64 = stage1(inp, idx, false)

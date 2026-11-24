@@ -118,28 +118,9 @@ fun unescape(src: &Bytes, dst: &mut Bytes): U64 {
 fun parseNumber(src: &Bytes, out: &mut Slice<U64>, ws: &mut Slice<U64>): U64 {
   if (out.len < 2 || ws.len < 2 * BIG) { return JE_CAPACITY }
   if (src.len == 0 || src.len >= MAX_LEN) { return JE_NUMBER }
-  val (e, intEnd, fracEnd) = numberEnd(src, 0)
-  if (e != src.len) { return JE_NUMBER }
-  val neg = src[0] == 45
-  val q = if (neg) { 1u64 } else { 0u64 }
-  if (e == intEnd && intEnd > q && intEnd - q <= 20) {
-    // an integer of at most 20 digits: exactly, if it fits
-    var v = 0u64
-    var fits = true
-    for (j in 0u64 until intEnd - q) {
-      val dgt = (src[q + j] -% 48).toU64()
-      if (v > 1844674407370955161 || (v == 1844674407370955161 && dgt > 5)) { fits = false }
-      v = v *% 10 +% dgt
-    }
-    if (fits && !(neg && v > 0x8000_0000_0000_0000)) {
-      out[0] = if (!neg && v >= 0x8000_0000_0000_0000) { word(117, 0) } else { word(108, 0) }
-      out[1] = if (neg) { 0u64 -% v } else { v }
-      return JE_OK
-    }
-  }
-  val (bits, ok) = exactDouble(src, 0, e, intEnd, fracEnd, ws)
-  if (!ok) { return JE_NUMBER_RANGE }
-  out[0] = word(100, 0)
-  out[1] = bits
+  val (st, w0, w1) = numberSlow(src, 0, true, ws)
+  if (st != JE_OK) { return st }
+  out[0] = w0
+  out[1] = w1
   JE_OK
 }

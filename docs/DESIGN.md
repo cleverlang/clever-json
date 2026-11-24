@@ -205,6 +205,11 @@ against a reference written byte by byte or straight from the definition.
 | `escapes_fixed_point` | bv | simdjson's subtraction form gives exactly the escaped bytes and the carry: they satisfy E = ((bs & ~E) << 1) \| carry, the equation that decides E bit by bit, and the carry out is the top unescaped backslash |
 | `escapes_exact` | tested | the same against a byte-by-byte loop (that reference passes 8 GB when bit-blasted) |
 | `tz_debruijn`, `lz_debruijn` | tested | the wasm build's de Bruijn bit counts equal `ctz` and `clz` for every word, 0 included (the table lookup is outside the bit-blaster's fragment) |
+| `not_digits32_swar` | bv | the 4-byte SWAR digit check returns 0 iff all four bytes are ASCII digits `'0'..'9'` |
+| `four_digits` | tested | the SWAR four-digit conversion equals its decimal value (like `eight_digits`, serial multiplies exceed bit-blaster memory) |
+| `hex4_swar` | bv | the branchless SWAR 4-hex decoder equals per-byte `HEX` decode across all 2^32 words |
+| `bs_quote_first` | bv | for disjoint backslash and quote bitmasks, `((bs - 1) & q) != 0` iff a quote precedes any backslash |
+| `hex_shift_tables` | decide | `HEX_S12..HEX_S0` equal the pre-shifted `hexRef` values for every byte (`0x10000` on non-hex) |
 
 The tested laws run in the gate under `clever test`, 20,000 cases each
 (`tests/tested_laws.txt`). The UTF-8 validation, Eisel-Lemire, the exact path, Schubfach and the
@@ -240,12 +245,13 @@ These are notes for cleverlang; each one was worked around here, not patched the
   counter (`for step in 0 until n + 1`) could become `while (i < n) decreases (n - i)`
   only with a runtime test of the progress at the end of the body. It proved, and was
   5% slower on canada, so the counter stays.
-- **No `noinline`.** clang inlines stage 1, stage 2 and the number and string helpers into
-  one `clever_json_parse` (about 3,600 lines of assembly), and its register allocation decides
-  much of the speed. Round 2 measured edits that should each have saved work (separate
-  quote and backslash masks, a 64-lane combined mask, a branch-free fraction scan, a
-  pipelined stage 1, bit reversal in the index writer). Under parse each lost 1 to 8%,
-  and a forced out-of-line number parser lost 2% (BENCHMARKS.md lists them).
+- **No `noinline`.** When stage 1, stage 2, and the number/string helpers had single callers,
+  clang inlined them into one 3,006-instruction `clever_json_parse`, and register allocation
+  decided much of the speed (Round 2/3). In Round 4, sharing `stage1`, `copyStringEscape`,
+  `flattenTail` and `numberSlow` (with `inline fun exactDouble`) across multiple callers lets
+  clang keep all four out of line naturally, shrinking `_clever_json_parse` to 1,297
+  instructions and unlocking pipelined stage 1, fast string copying, and parallel SWAR
+  number parsing.
 
 ## Wasm
 
@@ -265,8 +271,9 @@ import nothing. The gate runs every differential input through both under
   replacements to json/'s. Its clang flags turn off the SLP and loop vectorizers
   ("What the compiler taught us").
 - **The `--direct` route (`clever_json.wasm`)** builds json/ itself. It scalarizes every
-  vector, so it stays at 0.2 to 0.3 GB/s; a word-at-a-time stage 1 and string copy would
+  vector, so it stays at 0.26 to 0.34 GB/s; a word-at-a-time stage 1 and string copy would
   be a third package.
 
 BENCHMARKS.md ("WebAssembly") has the measurements: the SIMD128 module parses twitter at
-1.61 GB/s (yyjson's emscripten build: 1.67) and canada at 0.69 (yyjson: 1.54).
+1.74 GB/s (pool-allocated emscripten yyjson: 1.93, V8 `JSON.parse`: 1.13), citm_catalog at
+2.27 (yyjson: 4.32, `JSON.parse`: 1.46) and canada at 0.97 (yyjson: 1.64, `JSON.parse`: 0.71).

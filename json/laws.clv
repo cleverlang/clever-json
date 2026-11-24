@@ -176,3 +176,68 @@ law escapes_fixed_point(bs: U64, carry: U64): carry > 1u64
 // included (tested: the table lookup is outside the bit-blaster's fragment of words)
 law tz_debruijn(x: U64): tzDeBruijn(x) == ctz(x)
 law lz_debruijn(x: U64): lzDeBruijn(x) == clz(x)
+
+// ---- Round 4 SWAR & bitmask laws -------------------------------------------------------------
+
+// `notDigitsSwar32(x) == 0` iff all four bytes of `x` are ASCII digits '0'..'9'
+inline fun isDigit32Byte(x: U32, i: U32): Bool {
+  val b = (x >> (8u32 * i)) & 255u32
+  b >= 48u32 && b <= 57u32
+}
+law not_digits32_swar(x: U32): (notDigitsSwar32(x) == 0u32)
+  == (isDigit32Byte(x, 0u32) && isDigit32Byte(x, 1u32) && isDigit32Byte(x, 2u32) && isDigit32Byte(x, 3u32))
+  proof by bv
+
+// `fourDigits(x)` of 4 ASCII digits equals their decimal value (tested like `eight_digits`:
+// serial 32-bit multiplications exceed the bit-blaster memory budget; inputs are constructed
+// from 4 decimal digits so no test case is vacuous)
+fun fourDigitsRef(x: U32): U64 =
+  (((x & 255u32) -% 48u32).toU64() *% 1000u64)
+  +% ((((x >> 8u32) & 255u32) -% 48u32).toU64() *% 100u64)
+  +% ((((x >> 16u32) & 255u32) -% 48u32).toU64() *% 10u64)
+  +% (((x >> 24u32) & 255u32) -% 48u32).toU64()
+inline fun digit32Byte(s: U32, i: U32): U32 = (48u32 + ((s >> (8u32 * i)) & 255u32) % 10u32) << (8u32 * i)
+fun digitsWord32(s: U32): U32 =
+  digit32Byte(s, 0u32) | digit32Byte(s, 1u32) | digit32Byte(s, 2u32) | digit32Byte(s, 3u32)
+law four_digits(s: U32): fourDigits(digitsWord32(s)) == fourDigitsRef(digitsWord32(s))
+
+// `hex4Swar(w)` equals the per-byte HEX decode for every 32-bit word (0x10000 on non-hex)
+inline fun hexByteRef(b: U32): U64 =
+  if (b >= 48u32 && b <= 57u32) { (b - 48u32).toU64() }
+  else if (b >= 65u32 && b <= 70u32) { (b - 55u32).toU64() }
+  else if (b >= 97u32 && b <= 102u32) { (b - 87u32).toU64() }
+  else { 16u64 }
+fun hex4Ref(w: U32): U64 {
+  val h0 = hexByteRef(w & 255u32)
+  val h1 = hexByteRef((w >> 8u32) & 255u32)
+  val h2 = hexByteRef((w >> 16u32) & 255u32)
+  val h3 = hexByteRef((w >> 24u32) & 255u32)
+  if ((h0 | h1 | h2 | h3) >= 16u64) { 0x10000u64 }
+  else { (h0 << 12) | (h1 << 8) | (h2 << 4) | h3 }
+}
+law hex4_swar(w: U32): hex4Swar(w) == hex4Ref(w)
+  proof by bv
+
+// For disjoint backslash and quote bitmasks (no byte is both), `((bs - 1) & q) != 0` iff
+// there is a quote and either no backslash or the lowest set bit of `q` is below that of `bs`.
+law bs_quote_first(bs: U64, q: U64): (bs & q) != 0u64
+  || ((((bs -% 1u64) & q) != 0u64) == (q != 0u64 && (bs == 0u64 || (q & (0u64 -% q)) < (bs & (0u64 -% bs)))))
+  proof by bv
+
+// HEX_S12..HEX_S0 are the pre-shifted 32-bit hex tables (0x10000 on non-hex)
+fun hexShiftTablesOk(): Bool {
+  var ok = true
+  for (i in 0u64 until 256) {
+    val h = hexRef(i.truncU8()).toU32()
+    val w12 = if (h >= 16u32) { 0x10000u32 } else { h << 12 }
+    val w8 = if (h >= 16u32) { 0x10000u32 } else { h << 8 }
+    val w4 = if (h >= 16u32) { 0x10000u32 } else { h << 4 }
+    val w0 = if (h >= 16u32) { 0x10000u32 } else { h }
+    if (HEX_S12[i] != w12 || HEX_S8[i] != w8 || HEX_S4[i] != w4 || HEX_S0[i] != w0) {
+      ok = false
+    }
+  }
+  ok
+}
+law hex_shift_tables(): hexShiftTablesOk()
+  proof by decide

@@ -202,7 +202,7 @@ fun bigDigits(ws: &mut Slice<U64>, buf: &Bytes, p: U64, fracEnd: U64, count: U64
 // The double nearest the number text buf[p .. e) (valid, as numberEnd found it), as its
 // bits with the sign; (bits, ok), ok false when it is beyond the doubles. `ws` is the
 // workspace: 2 BIG words.
-fun exactDouble(buf: &Bytes, p: U64, e: U64, intEnd: U64, fracEnd: U64, ws: &mut Slice<U64>)
+inline fun exactDouble(buf: &Bytes, p: U64, e: U64, intEnd: U64, fracEnd: U64, ws: &mut Slice<U64>)
   : (U64, Bool) {
   if (p >= e || e > buf.len) { return (0, true) }
   val neg = buf[p] == 45
