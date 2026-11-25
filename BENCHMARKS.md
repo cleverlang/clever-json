@@ -39,110 +39,184 @@ are identical on every file here (the same digest).
 
 ## Summary
 
-This is Round 4 (the code of the commit that adds these numbers). Round 4 set out to close
-the native DOM parse gap to simdjson 5.2.0 and yyjson 0.12.0 while preserving Round 3's
-WebAssembly SIMD128 gains, and landed three benchmark-fairness and hygiene fixes. **Native
-DOM parse improved by 13 to 27% on five of six files (and narrowed the gap to simdjson from
-1.08–1.38x to 1.07–1.13x), flipped yyjson on parse from 1W/0T/5L to 2W/2T/2L, improved
-roundtrip on all six files (4W/2T/0L against simdjson), and sped up WebAssembly `canada`
-parse by 33% (`0.73` to `0.97` GB/s) — though native DOM parse still trails simdjson by
-7 to 13% on every file.**
+This is Round 5 (the code of the commit that adds these numbers). Round 5 set out to close
+Round 4's remaining 7 to 13% native DOM parse gap to simdjson 5.2.0 while preserving zero
+regressions on minify, validate, roundtrip, WebAssembly SIMD128, RFC 8259 conformance, and
+`0` trap sites (`@noabort(strict)`). **Native DOM parse flipped from 0W/0T/6L in Round 4 to
+1W/5T/0L against simdjson 5.2.0 (geomean 1.037x faster than simdjson; 0 parse losses),
+flipped yyjson on parse from 2W/2T/2L to 4W/1T/1L, swept simdjson 6W/0T/0L on roundtrip
+(0.80x to 0.91x), and lifted overall simdjson counts from 9W/6T/9L (10/4/10 re-timed) to
+13W/8T/3L — while shrinking `_clever_json_parse` stack spills from 118 to 66 ops.**
 
-- **Native parse (`bench/results/2026-11-24-round4.json`, load 5.9 to 6.0):**
-  - Against simdjson 5.2.0: **1.07x to 1.13x** across all six files (Round 3 re-timed:
-    1.08x to 1.38x). `twitter` jumped from 3.52 to **4.80 GB/s** (0.73x Round 3 time),
-    `canada` from 1.45 to **1.79 GB/s** (0.81x, 1.07x simdjson), `gsoc-2018` from 4.49 to
-    **5.73 GB/s** (0.78x), `github_events` from 4.61 to **5.32 GB/s** (0.87x),
-    `twitterescaped` from 2.67 to **3.40 GB/s** (0.79x, 1.08x simdjson), and `citm_catalog`
-    from 4.59 to **4.65 GB/s** (1.27x to 1.13x simdjson).
-  - Against yyjson 0.12.0: **2 faster / 2 tie / 2 slower** on parse (`gsoc-2018` **0.89x**,
-    `github_events` **0.93x**, `citm_catalog` 0.99x tie, `twitter` 1.01x tie,
-    `twitterescaped` 1.14x, `canada` 1.21x; Round 3 re-timed was 1/0/5).
-  - Against serde_json 1.0.150: **18 faster / 0 tie / 0 slower** (clean sweep across parse,
-    validate and roundtrip).
-  - Against sonic-rs 0.5.11: **14 faster / 0 tie / 4 slower**.
-- **Native roundtrip & validate:** Roundtrip improved on all six files (0.84x to 0.94x
-  Round 3 time), giving **4 faster / 2 tie / 0 slower** against simdjson (0.83x to 1.04x;
-  `canada` flipped from 1.06x to 0.96x). Validate improved on five of six files (`github_events`
-  flipped from 1.02x to **0.91x** simdjson; `citm_catalog` validate regressed from 0.97x to
-  1.08x and `twitter` minify from 1.05x to 1.14x, shown below).
-- **WebAssembly (`bench/results/2026-11-24-round4-wasm.txt`, `node --no-maglev`):**
-  Round 4 improved SIMD128 parse and roundtrip on all three files — led by `canada` parse
-  **0.73 to 0.97 GB/s (+33%, 1.37x faster than V8 `JSON.parse`)** and `canada` roundtrip
-  **0.40 to 0.46 GB/s (+15%)** — and shrank `clever_json.simd.wasm` from 83 KB to 75 KB
-  (0 `unreachable`) and `clever_json.wasm` (`--direct`) from 538 KB to 370 KB while speeding
-  up `--direct` `canada` parse by 44% (0.23 to 0.33 GB/s). Fixing `bench/wasm/yy.c` to use
-  preallocated pool allocators (`yyjson_alc_pool_init`, matching native `bench.cpp`) lifted
-  emscripten yyjson substantially (especially `citm_catalog` from 2.38 to 4.32 GB/s), so
-  Round 4 SIMD128 is now 1.10x to 1.90x fair pool-allocated yyjson across parse and roundtrip.
-- **Fairness fixes landed in Round 4:** removed the extra `memcpy` from yyjson's native
-  roundtrip in `bench/c/bench.cpp`, switched `bench/wasm/yy.c` to preallocated pool
-  allocators matching native `bench.cpp`, and added an explicit `first === 0n` check on
-  `validate` in `bench/wasm/bench.mjs`.
-- **Counts, Round 4's run:** against simdjson 9 faster / 6 tie / 9 slower (Round 3 re-timed:
-  8 / 8 / 8); against yyjson 7 / 4 / 7 (Round 3: 7 / 0 / 11); against serde_json 18 / 0 / 0
-  (Round 3: 17 / 1 / 0); against sonic-rs 14 / 0 / 4 (Round 3: 13 / 1 / 4).
+- **Native parse (`bench/results/2026-11-25-round5.json`, load 7.7 to 5.9):**
+  - Against simdjson 5.2.0: **1 faster / 5 tie / 0 slower** (0.75x to 1.04x; geomean
+    0.964x time / **1.037x faster**; Round 4 re-timed was 0/0/6 at 1.06x to 1.13x).
+    `gsoc-2018` jumped from 5.67 to **8.31 GB/s** (0.68x Round 4 time, **0.75x** simdjson),
+    `citm_catalog` from 4.59 to **5.75 GB/s** (0.80x, 1.01x simdjson), `canada` from 1.70 to
+    **1.95 GB/s** (0.87x, 0.99x simdjson), `twitterescaped` from 3.12 to **3.64 GB/s**
+    (0.86x, 1.02x simdjson), `github_events` from 5.19 to **5.74 GB/s** (0.90x, 1.04x
+    simdjson), and `twitter` from 4.78 to **4.81 GB/s** (1.02x simdjson; Round 4 re-timed
+    was 1.11x).
+  - Against yyjson 0.12.0: **4 faster / 1 tie / 1 slower** on parse (`gsoc-2018` **0.61x**,
+    `github_events` **0.84x**, `citm_catalog` **0.89x**, `twitter` **0.93x**,
+    `twitterescaped` 1.04x tie, `canada` 1.12x; Round 4 re-timed was 2/2/2).
+  - Against serde_json 1.0.150: **17 faster / 1 tie / 0 slower** across parse, validate and
+    roundtrip (`canada` validate 0.95x sits on the 5% tie boundary).
+  - Against sonic-rs 0.5.11: **15 faster / 2 tie / 1 slower** (Round 4: 14/0/4; only
+    `canada` roundtrip 1.08x remains slower).
+- **Native roundtrip, validate & minify:** Roundtrip swept simdjson **6 faster / 0 tie / 0
+  slower** (`0.80x` to `0.91x` across all six files; `gsoc-2018` flipped from 1.02x to
+  **0.84x** and `canada` from 0.94x to **0.91x**). Validate is **4 faster / 1 tie / 1
+  slower** against simdjson (`twitterescaped` flipped from 0.97x to **0.91x**; `citm_catalog`
+  remains the lone validate loss at 1.07x) and **6 faster / 0 tie / 0 slower** against yyjson.
+  Minify has zero regressions (`canada` **23.34 GB/s** **0.62x**, `twitterescaped` **23.17
+  GB/s** **0.63x**; `twitter` 1.13x and `github_events` 1.06x remain the other two simdjson
+  losses).
+- **WebAssembly (`bench/results/2026-11-25-round5-wasm.txt`, `node --no-maglev` v26.13.1,
+  load 10.4 to 9.2):** Round 5 SIMD128 improved parse on all three files (`twitter` **1.77
+  GB/s**, **0.90x** pool-allocated emscripten yyjson and **1.70x** faster than V8
+  `JSON.parse`; `canada` **0.98 GB/s**, **1.40x** V8 `JSON.parse`; `citm_catalog` **2.39
+  GB/s**, **1.86x** V8 `JSON.parse`, narrowing the gap to yyjson from 1.90x to 1.53x).
+  `citm_catalog` validate (`2.45` to `2.42`) and `canada` roundtrip (`0.45` to `0.44`) are
+  essentially flat. Module sizes: `clever_json.simd.wasm` 81 KB (`0` `unreachable`),
+  `clever_json.wasm` (`--direct`) 375 KB.
+- **Counts, Round 5's run:** against simdjson **13 faster / 8 tie / 3 slower** (Round 4
+  re-timed: 10 / 4 / 10; published: 9 / 6 / 9); against yyjson **11 / 1 / 6** (Round 4:
+  7 / 4 / 7); against serde_json **17 / 1 / 0** (Round 4: 18 / 0 / 0); against sonic-rs
+  **15 / 2 / 1** (Round 4 re-timed: 14 / 1 / 3).
 
 ## Native results
 
-Run of 2026-11-24 13:50:45, load average 5.9 at the start and 6.0 at the end, simdjson's `arm64` kernel, 11 rounds per row, compiler 1e23a4d5 0fac8f23a1bfae03.
+Run of 2026-11-25 05:44:27, load average 7.7 at the start and 5.9 at the end, simdjson's `arm64` kernel, 11 rounds per row, compiler 1e23a4d5 0fac8f23a1bfae03.
 
 ### parse
 
 | file | bytes | Clever GB/s | simdjson GB/s | yyjson GB/s | serde_json GB/s | sonic-rs GB/s | vs simdjson | vs yyjson | vs serde_json | vs sonic-rs |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `twitter` | 631,515 | 4.80 | 5.29 | 4.84 | 0.65 | 3.03 | 1.10 | 1.01 | **0.14** | **0.63** |
-| `citm_catalog` | 1,727,204 | 4.65 | 5.27 | 4.59 | 0.88 | 3.29 | 1.13 | 0.99 | **0.19** | **0.71** |
-| `canada` | 2,251,051 | 1.79 | 1.92 | 2.17 | 0.64 | 1.95 | 1.07 | 1.21 | **0.36** | 1.09 |
-| `gsoc-2018` | 3,327,831 | 5.73 | 6.27 | 5.11 | 1.82 | 6.88 | 1.09 | **0.89** | **0.32** | 1.20 |
-| `github_events` | 65,132 | 5.32 | 5.93 | 4.96 | 0.87 | 3.70 | 1.11 | **0.93** | **0.16** | **0.70** |
-| `twitterescaped` | 562,408 | 3.40 | 3.68 | 3.88 | 0.55 | 2.71 | 1.08 | 1.14 | **0.16** | **0.80** |
+| `twitter` | 631,515 | 4.81 | 4.91 | 4.47 | 0.60 | 2.84 | 1.02 | **0.93** | **0.12** | **0.59** |
+| `citm_catalog` | 1,727,204 | 5.75 | 5.80 | 5.10 | 0.99 | 3.66 | 1.01 | **0.89** | **0.17** | **0.64** |
+| `canada` | 2,251,051 | 1.95 | 1.93 | 2.20 | 0.64 | 1.99 | 0.99 | 1.12 | **0.33** | 1.02 |
+| `gsoc-2018` | 3,327,831 | 8.31 | 6.21 | 5.07 | 1.83 | 6.96 | **0.75** | **0.61** | **0.22** | **0.84** |
+| `github_events` | 65,132 | 5.74 | 5.97 | 4.85 | 0.86 | 3.60 | 1.04 | **0.84** | **0.15** | **0.63** |
+| `twitterescaped` | 562,408 | 3.64 | 3.71 | 3.81 | 0.55 | 2.75 | 1.02 | 1.04 | **0.15** | **0.75** |
 
 ### validate
 
 | file | bytes | Clever GB/s | simdjson GB/s | yyjson GB/s | serde_json GB/s | sonic-rs GB/s | vs simdjson | vs yyjson | vs serde_json | vs sonic-rs |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `twitter` | 631,515 | 5.21 | 5.28 | 4.82 | 2.44 | 2.15 | 1.01 | **0.93** | **0.47** | **0.41** |
-| `citm_catalog` | 1,727,204 | 5.05 | 5.46 | 4.80 | 2.26 | 2.68 | 1.08 | 0.95 | **0.45** | **0.53** |
-| `canada` | 2,251,051 | 2.36 | 1.93 | 2.18 | 2.23 | 2.05 | **0.82** | **0.92** | **0.94** | **0.87** |
-| `gsoc-2018` | 3,327,831 | 8.22 | 6.28 | 5.12 | 5.06 | 4.77 | **0.76** | **0.62** | **0.62** | **0.58** |
-| `github_events` | 65,132 | 6.51 | 5.93 | 4.97 | 2.66 | 2.31 | **0.91** | **0.76** | **0.41** | **0.35** |
-| `twitterescaped` | 562,408 | 3.76 | 3.68 | 3.88 | 1.98 | 1.14 | 0.98 | 1.03 | **0.53** | **0.30** |
+| `twitter` | 631,515 | 4.96 | 4.97 | 4.57 | 2.31 | 2.05 | 1.00 | **0.92** | **0.47** | **0.41** |
+| `citm_catalog` | 1,727,204 | 5.35 | 5.74 | 5.05 | 2.39 | 2.78 | 1.07 | **0.94** | **0.45** | **0.52** |
+| `canada` | 2,251,051 | 2.32 | 1.91 | 2.18 | 2.21 | 2.04 | **0.83** | **0.94** | 0.95 | **0.88** |
+| `gsoc-2018` | 3,327,831 | 8.49 | 6.27 | 5.11 | 5.16 | 4.87 | **0.74** | **0.60** | **0.61** | **0.57** |
+| `github_events` | 65,132 | 6.67 | 5.79 | 4.74 | 2.58 | 2.23 | **0.87** | **0.71** | **0.39** | **0.33** |
+| `twitterescaped` | 562,408 | 3.67 | 3.33 | 3.46 | 1.91 | 1.09 | **0.91** | **0.94** | **0.52** | **0.30** |
 
 ### minify
 
 | file | bytes | Clever GB/s | simdjson GB/s | vs simdjson |
 |---|---|---|---|---|
-| `twitter` | 631,515 | 10.01 | 11.36 | 1.14 |
-| `citm_catalog` | 1,727,204 | 14.28 | 14.36 | 1.01 |
-| `canada` | 2,251,051 | 23.14 | 14.51 | **0.63** |
-| `gsoc-2018` | 3,327,831 | 15.67 | 15.13 | 0.97 |
-| `github_events` | 65,132 | 14.65 | 15.51 | 1.06 |
-| `twitterescaped` | 562,408 | 23.20 | 14.66 | **0.63** |
+| `twitter` | 631,515 | 12.61 | 14.27 | 1.13 |
+| `citm_catalog` | 1,727,204 | 15.00 | 15.25 | 1.02 |
+| `canada` | 2,251,051 | 23.34 | 14.58 | **0.62** |
+| `gsoc-2018` | 3,327,831 | 15.69 | 15.22 | 0.97 |
+| `github_events` | 65,132 | 14.27 | 15.07 | 1.06 |
+| `twitterescaped` | 562,408 | 23.17 | 14.60 | **0.63** |
 
 ### roundtrip
 
 | file | bytes | Clever GB/s | simdjson GB/s | yyjson GB/s | serde_json GB/s | sonic-rs GB/s | vs simdjson | vs yyjson | vs serde_json | vs sonic-rs |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `twitter` | 631,515 | 2.28 | 1.90 | 2.59 | 0.42 | 1.49 | **0.83** | 1.14 | **0.18** | **0.66** |
-| `citm_catalog` | 1,727,204 | 3.24 | 2.80 | 3.99 | 0.84 | 2.29 | **0.86** | 1.23 | **0.26** | **0.71** |
-| `canada` | 2,251,051 | 0.77 | 0.74 | 1.02 | 0.46 | 0.86 | 0.96 | 1.33 | **0.60** | 1.12 |
-| `gsoc-2018` | 3,327,831 | 3.24 | 3.36 | 2.90 | 1.07 | 3.89 | 1.04 | **0.90** | **0.33** | 1.20 |
-| `github_events` | 65,132 | 2.91 | 2.42 | 3.31 | 0.61 | 2.04 | **0.83** | 1.14 | **0.21** | **0.70** |
-| `twitterescaped` | 562,408 | 2.13 | 1.80 | 2.38 | 0.44 | 1.63 | **0.85** | 1.12 | **0.21** | **0.77** |
+| `twitter` | 631,515 | 2.67 | 2.14 | 3.00 | 0.48 | 1.70 | **0.80** | 1.12 | **0.18** | **0.64** |
+| `citm_catalog` | 1,727,204 | 3.39 | 2.82 | 4.00 | 0.85 | 2.31 | **0.83** | 1.18 | **0.25** | **0.68** |
+| `canada` | 2,251,051 | 0.81 | 0.74 | 1.03 | 0.46 | 0.87 | **0.91** | 1.28 | **0.57** | 1.08 |
+| `gsoc-2018` | 3,327,831 | 4.01 | 3.38 | 2.94 | 1.10 | 3.95 | **0.84** | **0.73** | **0.27** | 0.99 |
+| `github_events` | 65,132 | 2.89 | 2.37 | 3.24 | 0.62 | 2.06 | **0.82** | 1.12 | **0.22** | **0.71** |
+| `twitterescaped` | 562,408 | 2.21 | 1.79 | 2.34 | 0.44 | 1.62 | **0.81** | 1.06 | **0.20** | **0.73** |
 
 Clever's time over the other library's; **bold**: Clever faster by more than 5%; within 5%: a tie.
 
 | against | Clever faster | tie | Clever slower |
 |---|---|---|---|
-| simdjson | 9 | 6 | 9 |
-| yyjson | 7 | 4 | 7 |
-| serde_json | 18 | 0 | 0 |
-| sonic-rs | 14 | 0 | 4 |
+| simdjson | 13 | 8 | 3 |
+| yyjson | 11 | 1 | 6 |
+| serde_json | 17 | 1 | 0 |
+| sonic-rs | 15 | 2 | 1 |
 
-The raw samples are in `bench/results/2026-11-24-round4.json`. Round 3's own run is in
-`bench/results/2026-11-24-round3.json`, Round 2's in `2026-11-23-round2.json`, and Round 1's
-in `2026-11-23-final.json`.
+The raw samples are in `bench/results/2026-11-25-round5.json`. Round 4's own run is in
+`bench/results/2026-11-24-round4.json`, Round 3's in `2026-11-24-round3.json`, Round 2's in
+`2026-11-23-round2.json`, and Round 1's in `2026-11-23-final.json`.
+
+## Round 4 to Round 5
+
+Round 4 is commit `749abf3`. Its package (`out/r4json`) was built by the same compiler into
+the same `bench/c/bench.cpp` (`PKG=out/r4json OUT=out/bench-r4 tools/build_bench.sh`) and
+timed by `bench/run.py --rounds 11 --cbench out/bench-r4/bench` immediately before Round 5's
+run under `tools/heavy.sh`. Raw samples: `bench/results/2026-11-25-round4-retimed.json` and
+`bench/results/2026-11-25-round5.json`; `bench/compare.py ... 4 5` produces the table.
+
+Round 4 (`749abf3 (Round 4)`) and Round 5 (`Round 5`), timed one after the other: load average 6.1 to 7.7 and 7.7 to 5.9.
+
+| file | op | Round 4 GB/s | Round 5 GB/s | R5 / R4 time | vs simdjson R4 | vs simdjson R5 | vs yyjson R4 | vs yyjson R5 |
+|---|---|---|---|---|---|---|---|---|
+| `twitter` | parse | 4.78 | 4.81 | 0.99 | 1.11 | 1.02 | 1.00 | 0.93 |
+| `citm_catalog` | parse | 4.59 | 5.75 | **0.80** | 1.11 | 1.01 | 0.99 | 0.89 |
+| `canada` | parse | 1.70 | 1.95 | **0.87** | 1.07 | 0.99 | 1.22 | 1.12 |
+| `gsoc-2018` | parse | 5.67 | 8.31 | **0.68** | 1.06 | 0.75 | 0.90 | 0.61 |
+| `github_events` | parse | 5.19 | 5.74 | **0.90** | 1.13 | 1.04 | 0.93 | 0.84 |
+| `twitterescaped` | parse | 3.12 | 3.64 | **0.86** | 1.12 | 1.02 | 1.15 | 1.04 |
+| `twitter` | validate | 4.95 | 4.96 | 1.00 | 1.02 | 1.00 | 0.92 | 0.92 |
+| `citm_catalog` | validate | 4.70 | 5.35 | **0.88** | 1.07 | 1.07 | 0.97 | 0.94 |
+| `canada` | validate | 2.21 | 2.32 | 0.95 | 0.79 | 0.83 | 0.91 | 0.94 |
+| `gsoc-2018` | validate | 6.64 | 8.49 | **0.78** | 0.81 | 0.74 | 0.66 | 0.60 |
+| `github_events` | validate | 6.26 | 6.67 | **0.94** | 0.90 | 0.87 | 0.74 | 0.71 |
+| `twitterescaped` | validate | 3.51 | 3.67 | 0.95 | 0.97 | 0.91 | 1.02 | 0.94 |
+| `twitter` | minify | 12.59 | 12.61 | 1.00 | 1.14 | 1.13 |  |  |
+| `citm_catalog` | minify | 14.94 | 15.00 | 1.00 | 1.02 | 1.02 |  |  |
+| `canada` | minify | 20.71 | 23.34 | **0.89** | 0.66 | 0.62 |  |  |
+| `gsoc-2018` | minify | 12.62 | 15.69 | **0.80** | 1.07 | 0.97 |  |  |
+| `github_events` | minify | 13.97 | 14.27 | 0.98 | 1.06 | 1.06 |  |  |
+| `twitterescaped` | minify | 21.93 | 23.17 | **0.95** | 0.66 | 0.63 |  |  |
+| `twitter` | roundtrip | 2.58 | 2.67 | 0.97 | 0.81 | 0.80 | 1.16 | 1.12 |
+| `citm_catalog` | roundtrip | 2.96 | 3.39 | **0.87** | 0.87 | 0.83 | 1.22 | 1.18 |
+| `canada` | roundtrip | 0.71 | 0.81 | **0.88** | 0.94 | 0.91 | 1.33 | 1.28 |
+| `gsoc-2018` | roundtrip | 3.12 | 4.01 | **0.78** | 1.02 | 0.84 | 0.90 | 0.73 |
+| `github_events` | roundtrip | 2.88 | 2.89 | 1.00 | 0.83 | 0.82 | 1.14 | 1.12 |
+| `twitterescaped` | roundtrip | 1.98 | 2.21 | **0.90** | 0.85 | 0.81 | 1.11 | 1.06 |
+
+| against | Round 4 faster / tie / slower | Round 5 faster / tie / slower |
+|---|---|---|
+| simdjson | 10 / 4 / 10 | 13 / 8 / 3 |
+| yyjson | 7 / 4 / 7 | 11 / 1 / 6 |
+| serde_json | 18 / 0 / 0 | 17 / 1 / 0 |
+| sonic-rs | 14 / 1 / 3 | 15 / 2 / 1 |
+
+What changed in Round 5:
+
+- **Stage 1 all-inside-string 64B fast path & 5-entry EOF sentinel (`json/stage1.clv`,
+  `wasm/stage1.clv`).** When a 64-byte block starts inside a string and contains no quotes
+  (`(inside & ~quoteRaw) == NO_RESULT`) and does not end on a backslash, `stage1` skips
+  `bs`, `escapes`, `prefixXor`, operator classification and the 64-bit `v.lt(32)` mask,
+  running only `minLane(v) < 32`, `utf8Block` and `flatten(prevStarts)` — lifting
+  `gsoc-2018` parse from 5.67 to **8.31 GB/s** (`0.75x` simdjson). Guarding `n > room`
+  inside `prevStarts != 0` avoids reloading `room` on empty blocks; a 5-entry EOF sentinel
+  (`idx[n..n+4] = inp.len.truncU32()`) lets stage 2 read ahead safely without per-token
+  bounds checks.
+- **5-op NEON `minLane(v ^ splat(BACKSLASH)) != 0` key & string fast paths (`json/tape.clv`).**
+  For object keys (`klen = q2 -% q -% 2 <= 31`) and string values (`slen = pNext -% p -% 2`),
+  checking `buf[end] == QUOTE` plus `minLane(v ^ BACKSLASH) != 0` replaces the 20-instruction
+  64-lane `concat`/`laneMask`/`rbit`/`clz` sequence with 5 NEON ops (`eor`, `eor`, `umin`,
+  `uminv`, `fmov`) for short keys/strings and 8 ops per 32 bytes for long strings.
+- **Stage 2 register-pressure & scope compaction (`json/tape.clv`).** Packed
+  `(isObj << 63) | (cnt << 32) | open` into one `U64` `scope` word (`tbz`/`tbnz` on bit 63,
+  1-word stack), replaced the spilled `step` counter with `while (i < n) decreases (n - i)`
+  using the EOF sentinel, peeled the 1st close before the multi-close loop, and unified the
+  tape room check once per iteration — dropping `_clever_json_parse` stack ops from 118 to 66.
+- **Numeric array fast loop & number parser tuning (`json/tape.clv`, `json/number.clv`).**
+  Added `parseNumericTree` for nested/flat numeric arrays (`canada`, `citm_catalog`),
+  inline `fastInt64` + out-of-line `parseNumFallback`, an 8+1-digit integer shortcut for
+  9-digit IDs, parallel `w * 10^15 + (d12 * 1000 + tail3)` fraction accumulation, and
+  `eiselLemireK` (taking biased exponent `k = 342 + exp - fd` directly, eliminating
+  `BIAS10` materialization and range checks from every float).
 
 ## Round 3 to Round 4
 
@@ -383,32 +457,34 @@ with every edit.
 
 ## WebAssembly
 
-`node --no-maglev` (Node 26.13, V8). Clever's two modules (`dist/`) against yyjson built by
-emscripten with `-O3 -msimd128` (`bench/wasm/yy.c`, updated in Round 4 to use preallocated
-pool allocators `yyjson_alc_pool_init` matching native `bench.cpp`), and V8's own
-`JSON.parse` as a reference point. `JSON.parse` builds JavaScript objects, so it is not like
-for like. Medians of 7 rounds of 10 calls (`MODULES=... bench/wasm/run.sh 10 7`); GB/s.
-Round 3's SIMD128 module (`git show 05c3c63:dist/clever_json.simd.wasm`) ran in the same
-session. The raw output is in `bench/results/2026-11-24-round4-wasm.txt` (Round 3's earlier
-run is in `2026-11-24-round3-wasm.txt`).
+`node --no-maglev` (Node 26.13.1, V8). Clever's two modules (`dist/`) against yyjson built by
+emscripten with `-O3 -msimd128` (`bench/wasm/yy.c`, using preallocated pool allocators
+`yyjson_alc_pool_init` matching native `bench.cpp`), and V8's own `JSON.parse` as a reference
+point. `JSON.parse` builds JavaScript objects, so it is not like for like. Medians of 7
+rounds of 10 calls (`MODULES=... bench/wasm/run.sh 10 7`); GB/s. Round 4's SIMD128 module
+(`git show 749abf3:dist/clever_json.simd.wasm`) ran in the same session (load average 10.4 at
+the start to 9.2 at the end). The raw output is in `bench/results/2026-11-25-round5-wasm.txt`
+(Round 4's earlier run is in `2026-11-24-round4-wasm.txt` and Round 3's in
+`2026-11-24-round3-wasm.txt`).
 
-| file | op | Clever LLVM (SIMD128), Round 3 | Clever LLVM (SIMD128), Round 4 | Clever `--direct` | yyjson (emscripten, pool) | `JSON.parse` | Round 4 SIMD128 / yyjson time |
+| file | op | Clever LLVM (SIMD128), Round 4 | Clever LLVM (SIMD128), Round 5 | Clever `--direct` | yyjson (emscripten, pool) | `JSON.parse` | Round 5 SIMD128 / yyjson time |
 |---|---|---|---|---|---|---|---|
-| twitter | validate | 2.07 | 2.05 | 0.36 | | | |
-| twitter | parse | 1.71 | **1.74** | 0.26 | 1.93 | 1.13 | 1.11 |
-| twitter | roundtrip | 1.27 | **1.31** | 0.21 | 1.44 | | 1.10 |
-| canada | validate | 1.16 | 1.13 | 0.33 | | | |
-| canada | parse | 0.73 | **0.97** | 0.33 | 1.64 | 0.71 | 1.69 |
-| canada | roundtrip | 0.40 | **0.46** | 0.22 | 0.70 | | 1.52 |
-| citm_catalog | validate | 2.54 | 2.49 | 0.40 | | | |
-| citm_catalog | parse | 2.19 | **2.27** | 0.34 | 4.32 | 1.46 | 1.90 |
-| citm_catalog | roundtrip | 1.66 | **1.71** | 0.30 | 3.14 | | 1.84 |
+| twitter | validate | 1.62 | **1.65** | 0.28 | | | |
+| twitter | parse | 1.44 | **1.77** | 0.30 | 1.59 | 1.04 | **0.90** |
+| twitter | roundtrip | 1.03 | **1.32** | 0.18 | 1.26 | | 0.96 |
+| canada | validate | 1.04 | **1.08** | 0.32 | | | |
+| canada | parse | 0.92 | **0.98** | 0.32 | 1.65 | 0.70 | 1.69 |
+| canada | roundtrip | 0.45 | 0.44 | 0.21 | 0.68 | | 1.54 |
+| citm_catalog | validate | 2.45 | 2.42 | 0.37 | | | |
+| citm_catalog | parse | 2.20 | **2.39** | 0.36 | 3.65 | 1.29 | 1.53 |
+| citm_catalog | roundtrip | 1.69 | **1.73** | 0.31 | 2.57 | | 1.49 |
 
-Round 4's `fastNumber64` and `copyString` lifted SIMD128 `canada` parse by 33% (`0.73` to
-`0.97` GB/s, 1.37x faster than V8 `JSON.parse`) and `--direct` `canada` parse by 44% (`0.23`
-to `0.33` GB/s), while keeping `twitter` and `citm_catalog` parse 1.54x to 1.55x faster than
-`JSON.parse`. Switching `bench/wasm/yy.c` to preallocated pool allocators removed emscripten
-`malloc`/`free` overhead from yyjson (raising its `citm_catalog` parse from 2.38 to 4.32 GB/s).
+Round 5's `minLane(v ^ splat(BACKSLASH))` string path, `parseNumericTree`, `eiselLemireK`,
+and compact `scope` lifted SIMD128 parse on all three files (`twitter` **1.70x**, `canada`
+**1.40x**, `citm_catalog` **1.86x** faster than V8 `JSON.parse`) — beating pool-allocated
+emscripten yyjson on `twitter` parse (**0.90x**) and narrowing `citm_catalog` parse from
+1.90x to 1.53x. (`twitter` ran as host load tapered from 10.4 to 9.2; `citm_catalog` validate
+and `canada` roundtrip were within 1.5% of Round 4.)
 
 The LLVM route builds from the wasm package (`tools/wasm_pkg.sh`: json/ with wasm/'s
 files in place of their namesakes), with `CLEVER_WASM_CFLAGS="-O3 -fno-slp-vectorize
@@ -443,20 +519,22 @@ is the smeared de Bruijn form, which LLVM does not turn back into `i64.clz`).
 
 ## What still costs speed
 
-- **Native parse against simdjson (1.07x to 1.13x across all six files).** Outlining
-  `stage1`, `copyStringEscape`, `flattenTail` and `numberSlow` closed two-thirds of Round 3's
-  1.11x to 1.37x gap. What remains is simdjson's single-`rbit` index writer (`rbit` once per
-  block, then `clz` per index), `vqtbx1q_u8` whitespace classification, specialized object/array
-  `goto` loops in `walk_document`, and the `@noabort(strict)` per-token bounds checks.
-- **canada parse against yyjson (1.21x).** Parallel 8+4+2/3 SWAR fraction parsing cut
-  Round 3's 1.52x gap to 1.21x (and 1.33x to 1.07x vs simdjson), but yyjson parses floats in
-  a single pass without stage 1's index buffer.
-- **Roundtrip against yyjson (1.12x to 1.33x on five files; `gsoc-2018` is 0.90x).**
-  Round 4 improved roundtrip by 6 to 16% via faster parsing; the serializer itself was not
-  changed.
-- **WebAssembly.** `canada` parse (1.69x) and `citm_catalog` parse/roundtrip (1.90x / 1.84x)
-  against pool-allocated emscripten yyjson, and the `--direct` module throughout (3 to 7
-  times slower than the SIMD128 one).
+- **The three remaining native losses against simdjson (`citm_catalog` validate 1.07x,
+  `twitter` minify 1.13x, `github_events` minify 1.06x).** DOM parse now beats or ties
+  simdjson on all six files (1W/5T/0L, geomean 1.037x faster) and roundtrip sweeps 6W/0T/0L.
+  Validate on `citm_catalog` still runs `stage1(checkEscapes = true)` + the full grammar
+  walker; minify on dense-token files (`twitter`, `github_events`) still trails simdjson's
+  `vqtbx1q_u8` compaction loop slightly while beating it by ~37% on `canada` and
+  `twitterescaped`.
+- **`canada` parse against yyjson (1.12x).** Round 5's `parseNumericTree` and `eiselLemireK`
+  cut Round 4's 1.22x gap to 1.12x (and flipped `canada` ahead of simdjson at 0.99x), but
+  yyjson parses floats in a single pass without stage 1's structural index buffer.
+- **Roundtrip against yyjson (1.06x to 1.28x on five files; `gsoc-2018` is 0.73x).**
+  Round 5 improved roundtrip across all six files via faster parsing (sweeping simdjson
+  6W/0T/0L); the serializer itself was not changed.
+- **WebAssembly.** `canada` parse (1.69x) and `citm_catalog` parse/roundtrip (1.53x / 1.49x)
+  against pool-allocated emscripten yyjson (while `twitter` parse is now 0.90x yyjson), and
+  the `--direct` module throughout (3 to 7 times slower than the SIMD128 one).
 
 ## Before this repository
 

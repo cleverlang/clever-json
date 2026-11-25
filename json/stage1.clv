@@ -120,7 +120,7 @@ fun flattenTail(out: &mut Slice<U32>, o0: U64, s0: U64, base: U32) {
   }
 }
 
-// Stepped 4 + 2 + 2 + 2 + 2 + 2 + out-of-line tail (matching simdjson arm64).
+// Stepped 4 + 4 + 4 + out-of-line tail.
 inline fun flatten(out: &mut Slice<U32>, bits: U64, base: U32): U64 {
   if (bits == 0) { return 0 }
   val cnt = ones(bits)
@@ -137,10 +137,14 @@ inline fun flatten(out: &mut Slice<U32>, bits: U64, base: U32): U64 {
   cnt
 }
 
-inline fun scanBlockParse(v: Vec<U8, 64>,
+inline fun scanBlockParseAfterQ(v: Vec<U8, 64>, quoteRaw: U64,
   escCarry: U64, prevInside: U64, scalarCarry: U64, ctl0: U64)
   : (U64, U64, U64, U64, U64) {
-    val (esc, quote, inside, ec, ic) = strings(v, escCarry, prevInside)
+    val bs = laneMask(v.eq(Vec<U8, 64>.splat(BACKSLASH)))
+    val (esc, ec) = escapes(bs, escCarry)
+    val quote = quoteRaw & ~esc
+    val inside = prefixXor(quote) ^ prevInside
+    val ic = 0u64 -% (inside >> 63)
     val (op, ws) = classify(v)
     val scalar = ~(op | ws)
     val nonQuote = scalar & ~quote
@@ -197,17 +201,29 @@ fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
       val b = Vec<U8, 16>.loadLe(inp, off + 16)
       val cc = Vec<U8, 16>.loadLe(inp, off + 32)
       val d = Vec<U8, 16>.loadLe(inp, off + 48)
-      val (st1, e1, i1, s1, t1) =
-        scanBlockParse(concat(concat(a, b), concat(cc, d)), escCarry, inside, scalarCarry, ctlP)
+      val v = concat(concat(a, b), concat(cc, d))
+      val quoteRaw = laneMask(v.eq(Vec<U8, 64>.splat(QUOTE)))
+      var st1 = 0u64
+      if ((inside & ~quoteRaw) == NO_RESULT && inp[off + 63] != BACKSLASH) {
+        if (minLane(v) < 32) { ctlP = 1 }
+        escCarry = 0
+        scalarCarry = 0
+      } else {
+        val (st, e1, i1, s1, t1) =
+          scanBlockParseAfterQ(v, quoteRaw, escCarry, inside, scalarCarry, ctlP)
+        st1 = st
+        escCarry = e1
+        inside = i1
+        scalarCarry = s1
+        ctlP = t1
+      }
       val (p1, q1, u1) = utf8Block(a, b, cc, d, previous, incomplete, utf8)
-      if (n > room) { return err(JE_CAPACITY) }
-      n = n +% flatten(idx.sub(n, 256), prevStarts, prevBase)
+      if (prevStarts != 0) {
+        if (n > room) { return err(JE_CAPACITY) }
+        n = n +% flatten(idx.sub(n, 256), prevStarts, prevBase)
+      }
       prevStarts = st1
       prevBase = off.truncU32()
-      escCarry = e1
-      inside = i1
-      scalarCarry = s1
-      ctlP = t1
       previous = p1
       incomplete = q1
       utf8 = u1
@@ -224,8 +240,10 @@ fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
         scanBlockVal(inp, concat(concat(a, b), concat(cc, d)), off, escCarry,
           inside, scalarCarry, ctl, bad, high)
       val (p1, q1, u1) = utf8Block(a, b, cc, d, previous, incomplete, utf8)
-      if (n > room) { return err(JE_CAPACITY) }
-      n = n +% flatten(idx.sub(n, 256), prevStarts, prevBase)
+      if (prevStarts != 0) {
+        if (n > room) { return err(JE_CAPACITY) }
+        n = n +% flatten(idx.sub(n, 256), prevStarts, prevBase)
+      }
       prevStarts = st1
       prevBase = off.truncU32()
       escCarry = e1
@@ -268,8 +286,13 @@ fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
   }
   if (n > room) { return err(JE_CAPACITY) }
   n = n +% flatten(idx.sub(n, 256), prevStarts, prevBase)
-  if (n >= idx.len) { return err(JE_CAPACITY) }
-  idx[n] = inp.len.truncU32()
+  if (idx.len < 5 || n > idx.len - 5) { return err(JE_CAPACITY) }
+  val end32 = inp.len.truncU32()
+  idx[n] = end32
+  idx[n + 1] = end32
+  idx[n + 2] = end32
+  idx[n + 3] = end32
+  idx[n + 4] = end32
   if (anyNonZero(utf8)) { return err(JE_UTF8) }
   if (ctl != 0) { return err(JE_CONTROL) }
   if (bad != 0 || high == BAD_ESCAPES) { return err(JE_ESCAPE) }

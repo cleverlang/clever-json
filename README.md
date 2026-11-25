@@ -31,14 +31,17 @@ from a wasm-specific stage 1) or by Clever's own emitter.
   generated and corpus inputs, natively, under ASan/UBSan and through both wasm routes.
   simdjson, yyjson, serde_json and sonic-rs run on the same inputs.
 - **Speed.** BENCHMARKS.md has every row against all four libraries, wins and losses, and
-  the Round 1 to 2, Round 2 to 3, and Round 3 to 4 comparisons. Against serde_json Clever is
-  faster on all 18 rows, and against sonic-rs on 14 of 18. On native DOM parse it beats or
-  ties yyjson on four of six files (`gsoc-2018` 0.89x, `github_events` 0.93x, `citm_catalog`
-  0.99x, `twitter` 1.01x; slower on `twitterescaped` 1.14x and `canada` 1.21x) and beats or
-  ties simdjson on all six roundtrip rows (0.83x to 1.04x). **It still trails simdjson on
-  native parse by 7 to 13% (1.07x to 1.13x its time) and yyjson on roundtrip on five of six
-  files.** In wasm the SIMD128 module parses at 0.97 to 2.27 GB/s (1.37x to 1.55x faster than
-  V8 `JSON.parse`, and 1.11x to 1.90x pool-allocated emscripten yyjson).
+  the Round 1 through Round 5 comparisons. Against serde_json Clever is faster or tied on all
+  18 rows (17W/1T/0L), and against sonic-rs on 17 of 18 (15W/2T/1L). Against simdjson 5.2.0
+  it wins or ties **all six native DOM parse rows** (1W/5T/0L, geomean 1.037x faster:
+  `gsoc-2018` 0.75x, `canada` 0.99x, `citm_catalog` 1.01x, `twitter` 1.02x, `twitterescaped`
+  1.02x, `github_events` 1.04x) and **sweeps all six roundtrip rows** (6W/0T/0L, 0.80x to
+  0.91x), for 13W/8T/3L overall. Against yyjson 0.12.0 it wins 4 of 6 native parse rows
+  (4W/1T/1L) and 11W/1T/6L overall. **It still trails simdjson on 3 of 24 rows (`citm_catalog`
+  validate 1.07x, `twitter` minify 1.13x, `github_events` minify 1.06x) and yyjson on
+  roundtrip on five of six files.** In wasm the SIMD128 module parses at 0.98 to 2.39 GB/s
+  (1.40x to 1.86x faster than V8 `JSON.parse`, and 0.90x to 1.69x pool-allocated emscripten
+  yyjson).
 
 ## Layout
 

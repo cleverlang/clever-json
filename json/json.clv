@@ -94,7 +94,7 @@ export fun clever_json_parse(buf: &Bytes, len: U64, idx: &mut Slice<U32>, tape: 
   }
   val n = stage1(buf.sub(0, len), idx, false)
   if (isError(n)) { return n }
-  stage2Tape(buf, len, idx, n, tape, strs, stack)
+  stage2Tape(buf.sub(0, len + 64), len, idx, n, tape, strs, stack)
 }
 
 // Stage 1 alone, for measurements: the number of tokens, or an error.

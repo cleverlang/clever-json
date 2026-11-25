@@ -275,5 +275,5 @@ import nothing. The gate runs every differential input through both under
   be a third package.
 
 BENCHMARKS.md ("WebAssembly") has the measurements: the SIMD128 module parses twitter at
-1.74 GB/s (pool-allocated emscripten yyjson: 1.93, V8 `JSON.parse`: 1.13), citm_catalog at
-2.27 (yyjson: 4.32, `JSON.parse`: 1.46) and canada at 0.97 (yyjson: 1.64, `JSON.parse`: 0.71).
+1.77 GB/s (pool-allocated emscripten yyjson: 1.59, V8 `JSON.parse`: 1.04), citm_catalog at
+2.39 (yyjson: 3.65, `JSON.parse`: 1.29) and canada at 0.98 (yyjson: 1.65, `JSON.parse`: 0.70).

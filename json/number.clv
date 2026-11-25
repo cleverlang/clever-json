@@ -385,14 +385,11 @@ inline fun digitsValue(buf: &Bytes, a: U64, b: U64): U64 {
 // The exponent offset of `eiselLemire`: `qb` is BIAS10 + the decimal exponent.
 const BIAS10: U64 = 10_000_000
 
-// The double nearest to w * 10^(qb - BIAS10) (w below 10^19), negated if `neg`, as its bits
-// (round to nearest, ties to even); false when it is beyond the doubles.
-inline fun eiselLemire(w: U64, qb: U64, neg: Bool): (U64, Bool) {
-  val bias = BIAS10
+// Core Eisel-Lemire for biased index `k = q + 342` in [0 .. 650] (w below 10^19).
+inline fun eiselLemireK(w: U64, k: U64, neg: Bool): (U64, Bool) {
   val sign = if (neg) { 0x8000_0000_0000_0000u64 } else { 0u64 }
-  if (w == 0 || qb < bias - 342) { return (sign, true) }
-  if (qb > bias + 308) { return (0, false) }
-  val k = qb - (bias - 342)
+  if (w == 0) { return (sign, true) }
+  if (k > 650) { return (0, false) }
   // (w != 0, so at most 63: the `& 63` changes nothing and bounds it for the checks)
   val lead = lz(w) & 63
   val x = w << (lead & 63)
@@ -419,8 +416,7 @@ inline fun eiselLemire(w: U64, qb: U64, neg: Bool): (U64, Bool) {
     return (sign | m, true)
   }
   // ties to even: the product is exact only for these exponents, and then the bits below
-  // the significand decide
-  // (q = k - 342 from -4 to 23)
+  // the significand decide (q = k - 342 from -4 to 23)
   if (lo <= 1 && k >= 338 && k <= 365 && (m & 3) == 1 && (m << shift) == hi) {
     m = m & ~1u64
   }
@@ -433,6 +429,16 @@ inline fun eiselLemire(w: U64, qb: U64, neg: Bool): (U64, Bool) {
   }
   if (b >= 2047) { return (0, false) }
   (sign | (b << 52) | (m & 0xF_FFFF_FFFF_FFFF), true)
+}
+
+// The double nearest to w * 10^(qb - BIAS10) (w below 10^19), negated if `neg`, as its bits
+// (round to nearest, ties to even); false when it is beyond the doubles.
+inline fun eiselLemire(w: U64, qb: U64, neg: Bool): (U64, Bool) {
+  val bias = BIAS10
+  val sign = if (neg) { 0x8000_0000_0000_0000u64 } else { 0u64 }
+  if (w == 0 || qb < bias - 342) { return (sign, true) }
+  if (qb > bias + 308) { return (0, false) }
+  eiselLemireK(w, qb - (bias - 342), neg)
 }
 
 // The ends `fastNumber` gives instead of a number's end: no number there, a number beyond
@@ -475,33 +481,57 @@ inline fun fastNumber64(v: &Bytes, p0: U64, c0: U8): (U64, U64, U64) {
         nd = 3
         ch = v[q]
         if (ch -% 48 <= 9) {
-          // 4+ integer digits: 8-digit SWAR (up to 2x), 4-digit SWAR, then 0-3 scalar
-          val xi1 = v.loadLe64(q & 31)
-          if (notDigitsSwar(xi1) == 0) {
-            w = w *% 100_000_000u64 +% eightDigits(xi1)
-            q = (q +% 8) & 31
-            nd = nd +% 8
-            val xi2 = v.loadLe64(q & 31)
-            if (notDigitsSwar(xi2) == 0) {
-              w = w *% 100_000_000u64 +% eightDigits(xi2)
-              q = (q +% 8) & 31
-              nd = nd +% 8
+          // 4+ integer digits (citm_catalog 9-digit IDs, twitter 18-digit tweet IDs):
+          // start SWAR from digit 0 (`qStart`) so 8..10-digit IDs hit 8-digit SWAR on
+          // the first check instead of failing after 3 scalar digits.
+          val qStart = if (neg) { 1u64 } else { 0u64 }
+          val xi0 = v.loadLe64(qStart)
+          if (notDigitsSwar(xi0) == 0) {
+            w = eightDigits(xi0)
+            q = qStart +% 8
+            nd = 8
+            val d8 = v[q & 15] -% 48
+            if (d8 <= 9) {
+              w = w *% 10u64 +% d8.toU64()
+              q = q +% 1
+              nd = 9
+              if (v[q & 15] -% 48 <= 9) {
+                val xi1 = v.loadLe64(q & 15)
+                if (notDigitsSwar(xi1) == 0) {
+                  w = w *% 100_000_000u64 +% eightDigits(xi1)
+                  q = (q +% 8) & 31
+                  nd = 17
+                } else {
+                  val xi4 = v.loadLe32(q & 15)
+                  if (notDigitsSwar32(xi4) == 0) {
+                    w = w *% 10_000u64 +% fourDigits(xi4)
+                    q = (q +% 4) & 31
+                    nd = 13
+                  }
+                }
+                for (k in 0u64 until 4) {
+                  val dk = v[q & 31] -% 48
+                  if (dk > 9) { break }
+                  w = w *% 10u64 +% dk.toU64()
+                  q = (q +% 1) & 31
+                  nd = nd +% 1
+                }
+              }
             }
-          }
-          if (nd <= 15) {
-            val xi4 = v.loadLe32(q & 31)
+          } else {
+            val xi4 = v.loadLe32(qStart)
             if (notDigitsSwar32(xi4) == 0) {
-              w = w *% 10_000u64 +% fourDigits(xi4)
-              q = (q +% 4) & 31
-              nd = nd +% 4
+              w = fourDigits(xi4)
+              q = qStart +% 4
+              nd = 4
             }
-          }
-          for (k in 0u64 until 4) {
-            val dk = v[q & 31] -% 48
-            if (dk > 9) { break }
-            w = w *% 10u64 +% dk.toU64()
-            q = (q +% 1) & 31
-            nd = nd +% 1
+            for (k in 0u64 until 4) {
+              val dk = v[q & 31] -% 48
+              if (dk > 9) { break }
+              w = w *% 10u64 +% dk.toU64()
+              q = (q +% 1) & 31
+              nd = nd +% 1
+            }
           }
           if (nd > 19 || v[q & 31] -% 48 <= 9) { return (NUM_SLOW, 0, 0) }
           ch = v[q & 31]
@@ -513,10 +543,10 @@ inline fun fastNumber64(v: &Bytes, p0: U64, c0: U8): (U64, U64, U64) {
   if (ch != 46) {
     if (TERM[ch] == 1) {
       if (!neg) {
-        if (w >= 0x8000_0000_0000_0000) { return (p0 +% q, word(117, 0), w) }
-        return (p0 +% q, word(108, 0), w)
+        if (w >= 0x8000_0000_0000_0000) { return (1u64, word(117, 0), w) }
+        return (1u64, word(108, 0), w)
       }
-      if (w <= 0x8000_0000_0000_0000) { return (p0 +% q, word(108, 0), 0u64 -% w) }
+      if (w <= 0x8000_0000_0000_0000) { return (1u64, word(108, 0), 0u64 -% w) }
       return (NUM_SLOW, 0, 0)
     }
     if ((ch | 32) != 101) { return (NUM_BAD, 0, 0) }
@@ -529,7 +559,7 @@ inline fun fastNumber64(v: &Bytes, p0: U64, c0: U8): (U64, U64, U64) {
     q = q0
     if (v[q0] -% 48 > 9) { return (NUM_BAD, 0, 0) }
     // Parallel 12+2/3 digit tree: xf1 (q0) and xf4 (q0+8) load & convert in parallel;
-    // tail 2-3 digits combine in one multiply instead of 5 serial multiplies on `w`.
+    // w * 10^15 / 10^14 runs in parallel with d12 * 1000 / 100 to cut critical-path latency.
     val xf1 = v.loadLe64(q0)
     val xf4 = v.loadLe32(q0 + 8)
     if (notDigitsSwar(xf1) == 0 && notDigitsSwar32(xf4) == 0) {
@@ -541,12 +571,12 @@ inline fun fastNumber64(v: &Bytes, p0: U64, c0: U8): (U64, U64, U64) {
       val f3 = v[q0 + 14] -% 48
       if (f1 <= 9 && f2 <= 9 && f3 <= 9) {
         val tail3 = (f1.toU64() *% 100u64) +% (f2.toU64() *% 10u64) +% f3.toU64()
-        w = (w *% 1_000_000_000_000u64 +% d12) *% 1000u64 +% tail3
+        w = w *% 1_000_000_000_000_000u64 +% (d12 *% 1000u64 +% tail3)
         q = q0 + 15
         fd = 15
       } else if (f1 <= 9 && f2 <= 9) {
         val tail2 = (f1.toU64() *% 10u64) +% f2.toU64()
-        w = (w *% 1_000_000_000_000u64 +% d12) *% 100u64 +% tail2
+        w = w *% 100_000_000_000_000u64 +% (d12 *% 100u64 +% tail2)
         q = q0 + 14
         fd = 14
       } else if (f1 <= 9) {
@@ -559,8 +589,9 @@ inline fun fastNumber64(v: &Bytes, p0: U64, c0: U8): (U64, U64, U64) {
         fd = 12
       }
       if (q > 54) { return (NUM_SLOW, 0, 0) }
-      if (v[q] -% 48 <= 9) {
-        for (k in 0u64 until 4) {
+      val ch0 = v[q]
+      if (ch0 -% 48 <= 9) {
+        for (j in 0u64 until 4) {
           if (q > 54) { return (NUM_SLOW, 0, 0) }
           val fk = v[q] -% 48
           if (fk > 9) { break }
@@ -568,6 +599,11 @@ inline fun fastNumber64(v: &Bytes, p0: U64, c0: U8): (U64, U64, U64) {
           q = q +% 1
           fd = fd +% 1
         }
+        if (q > 58 || nd +% fd > 19 || v[q] -% 48 <= 9) { return (NUM_SLOW, 0, 0) }
+        ch = v[q]
+      } else {
+        if (nd +% fd > 19) { return (NUM_SLOW, 0, 0) }
+        ch = ch0
       }
     } else {
       if (notDigitsSwar(xf1) == 0) {
@@ -601,13 +637,13 @@ inline fun fastNumber64(v: &Bytes, p0: U64, c0: U8): (U64, U64, U64) {
           }
         }
       }
+      if (q > 58 || nd +% fd > 19 || v[q] -% 48 <= 9) { return (NUM_SLOW, 0, 0) }
+      ch = v[q]
     }
-    if (q > 58 || nd +% fd > 19 || v[q] -% 48 <= 9) { return (NUM_SLOW, 0, 0) }
-    ch = v[q]
   }
-  // q <= 44 here; compute decimal exponent (no-exponent is 99.99% of floats) and run one
-  // shared eiselLemire so clang keeps only a single copy in stage2Tape.
-  var qb = BIAS10 -% fd
+  // q <= 44 here; compute biased index k = 342 + exp - fd (no-exponent is 99.99% of floats)
+  // and run one shared eiselLemireK without BIAS10 materialization.
+  var k = 342u64 -% fd
   if ((ch | 32) != 101) {
     if (TERM[ch] == 0) { return (NUM_BAD, 0, 0) }
   } else {
@@ -622,7 +658,7 @@ inline fun fastNumber64(v: &Bytes, p0: U64, c0: U8): (U64, U64, U64) {
     if (e0 > 9) { return (NUM_BAD, 0, 0) }
     var ex = e0.toU64()
     q = q +% 1
-    for (k in 0u64 until 5) {
+    for (j in 0u64 until 5) {
       val ek = v[q & 63] -% 48
       if (ek > 9) { break }
       ex = ex *% 10u64 +% ek.toU64()
@@ -630,16 +666,139 @@ inline fun fastNumber64(v: &Bytes, p0: U64, c0: U8): (U64, U64, U64) {
     }
     if (v[q & 63] -% 48 <= 9) { return (NUM_SLOW, 0, 0) }
     if (TERM[v[q & 63]] == 0) { return (NUM_BAD, 0, 0) }
-    qb = (if (exNeg) { BIAS10 -% ex } else { BIAS10 +% ex }) -% fd
+    if (w == 0) {
+      k = 342u64
+    } else if (exNeg) {
+      if (ex +% fd > 342) {
+        val sign = if (neg) { 0x8000_0000_0000_0000u64 } else { 0u64 }
+        return (1u64, word(100, 0), sign)
+      }
+      k = 342u64 -% ex -% fd
+    } else {
+      if (ex > 308u64 +% fd) { return (NUM_RANGE, 0, 0) }
+      k = 342u64 +% ex -% fd
+    }
   }
-  val (bits, ok) = eiselLemire(w, qb, neg)
-  if (ok) { return (p0 +% q, word(100, 0), bits) }
+  val (bits, ok) = eiselLemireK(w, k, neg)
+  if (ok) { return (1u64, word(100, 0), bits) }
   (NUM_RANGE, 0, 0)
 }
 
 inline fun fastNumber(buf: &Bytes, len: U64, p0: U64, c0: U8): (U64, U64, U64) {
   if (p0 >= len || len - p0 < 64 || buf.len < len) { return (NUM_SLOW, 0, 0) }
   fastNumber64(buf.sub(p0, 64), p0, c0)
+}
+
+// Compact inline integer-only fast path for object values (`twitter`, `citm_catalog`,
+// `github_events`): handles 1..19 digit signed/unsigned integers without pulling the
+// 500-instruction Eisel-Lemire float path into stage2Tape's register allocator. Floats
+// ('.' or 'e'/'E') and >19-digit numbers return NUM_SLOW for out-of-line `parseNumFallback`.
+inline fun fastInt64(v: &Bytes, c0: U8): (U64, U64, U64) {
+  if (v.len < 64) { return (NUM_SLOW, 0, 0) }
+  val neg = c0 == 45
+  var q = if (neg) { 1u64 } else { 0u64 }
+  val d0 = v[q] -% 48
+  if (d0 > 9) { return (NUM_BAD, 0, 0) }
+  var w = d0.toU64()
+  q = q +% 1
+  var nd = 0u64
+  var ch = v[q]
+  if (d0 != 0) {
+    nd = 1
+    val d1 = ch -% 48
+    if (d1 <= 9) {
+      w = w *% 10u64 +% d1.toU64()
+      q = q +% 1
+      nd = 2
+      ch = v[q]
+      val d2 = ch -% 48
+      if (d2 <= 9) {
+        w = w *% 10u64 +% d2.toU64()
+        q = q +% 1
+        nd = 3
+        ch = v[q]
+        if (ch -% 48 <= 9) {
+          val qStart = if (neg) { 1u64 } else { 0u64 }
+          val xi0 = v.loadLe64(qStart)
+          if (notDigitsSwar(xi0) == 0) {
+            w = eightDigits(xi0)
+            q = qStart +% 8
+            nd = 8
+            val d8 = v[q & 15] -% 48
+            if (d8 <= 9) {
+              w = w *% 10u64 +% d8.toU64()
+              q = q +% 1
+              nd = 9
+              if (v[q & 15] -% 48 <= 9) {
+                val xi1 = v.loadLe64(q & 15)
+                if (notDigitsSwar(xi1) == 0) {
+                  w = w *% 100_000_000u64 +% eightDigits(xi1)
+                  q = (q +% 8) & 31
+                  nd = 17
+                } else {
+                  val xi4 = v.loadLe32(q & 15)
+                  if (notDigitsSwar32(xi4) == 0) {
+                    w = w *% 10_000u64 +% fourDigits(xi4)
+                    q = (q +% 4) & 31
+                    nd = 13
+                  }
+                }
+                for (k in 0u64 until 4) {
+                  val dk = v[q & 31] -% 48
+                  if (dk > 9) { break }
+                  w = w *% 10u64 +% dk.toU64()
+                  q = (q +% 1) & 31
+                  nd = nd +% 1
+                }
+              }
+            }
+          } else {
+            val xi4 = v.loadLe32(qStart)
+            if (notDigitsSwar32(xi4) == 0) {
+              w = fourDigits(xi4)
+              q = qStart +% 4
+              nd = 4
+            }
+            for (k in 0u64 until 4) {
+              val dk = v[q & 31] -% 48
+              if (dk > 9) { break }
+              w = w *% 10u64 +% dk.toU64()
+              q = (q +% 1) & 31
+              nd = nd +% 1
+            }
+          }
+          if (nd > 19 || v[q & 31] -% 48 <= 9) { return (NUM_SLOW, 0, 0) }
+          ch = v[q & 31]
+        }
+      }
+    }
+  }
+  if (TERM[ch] == 1) {
+    if (!neg) {
+      if (w >= 0x8000_0000_0000_0000) { return (1u64, word(117, 0), w) }
+      return (1u64, word(108, 0), w)
+    }
+    if (w <= 0x8000_0000_0000_0000) { return (1u64, word(108, 0), 0u64 -% w) }
+    return (NUM_SLOW, 0, 0)
+  }
+  if (ch == 46 || (ch | 32) == 101) { return (NUM_SLOW, 0, 0) }
+  (NUM_BAD, 0, 0)
+}
+
+inline fun fastInt(buf: &Bytes, len: U64, p0: U64, c0: U8): (U64, U64, U64) {
+  if (p0 >= len || len - p0 < 64 || buf.len < len) { return (NUM_SLOW, 0, 0) }
+  fastInt64(buf.sub(p0, 64), c0)
+}
+
+// Out-of-line fallback for floats and >19-digit numbers outside numeric arrays: runs fast
+// Eisel-Lemire first, then exact big-integer `numberSlow` only when needed.
+fun parseNumFallback(buf: &Bytes, len: U64, p: U64, c: U8, ws: &mut Slice<U64>): (U64, U64, U64) {
+  if (len > buf.len) { return (JE_CAPACITY, 0, 0) }
+  val (fe, f0, f1) = fastNumber(buf, len, p, c)
+  if (fe == NUM_BAD) { return (JE_NUMBER, 0, 0) }
+  if (fe == NUM_RANGE) { return (JE_NUMBER_RANGE, 0, 0) }
+  if (fe != NUM_SLOW) { return (JE_OK, f0, f1) }
+  numberSlow(buf.sub(0, len), p, false, ws)
 }
 
 // The number buf[p .. e) (valid; `numberEnd`'s ends) as its two tape words: an integer of

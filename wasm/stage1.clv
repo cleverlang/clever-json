@@ -290,8 +290,13 @@ fun stage1(inp: &Bytes, idx: &mut Slice<U32>, checkEscapes: Bool): U64 {
     high = h1
     utf8 = u1
   }
-  if (n >= idx.len) { return err(JE_CAPACITY) }
-  idx[n] = inp.len.truncU32()
+  if (idx.len < 5 || n > idx.len - 5) { return err(JE_CAPACITY) }
+  val end32 = inp.len.truncU32()
+  idx[n] = end32
+  idx[n + 1] = end32
+  idx[n + 2] = end32
+  idx[n + 3] = end32
+  idx[n + 4] = end32
   if (anyNonZero(utf8)) { return err(JE_UTF8) }
   if (ctl != 0) { return err(JE_CONTROL) }
   if (bad != 0 || high == BAD_ESCAPES) { return err(JE_ESCAPE) }
