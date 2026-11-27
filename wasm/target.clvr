@@ -2,8 +2,8 @@ package json
 
 // ---- what differs between targets: wasm -----------------------------------------------------
 //
-// The wasm build's copy of json/target.clv. Clever's wasm legalization expands `ctz` and
-// `clz` into a six-step binary search; bits.clv's de Bruijn forms are cheaper (laws
+// The wasm build's copy of json/target.clvr. Clever's wasm legalization expands `ctz` and
+// `clz` into a six-step binary search; bits.clvr's de Bruijn forms are cheaper (laws
 // tz_debruijn and lz_debruijn: they are equal).
 
 // the number of trailing zero bits of x (64 for 0)

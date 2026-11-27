@@ -192,8 +192,8 @@ Round 4 (`749abf3 (Round 4)`) and Round 5 (`Round 5`), timed one after the other
 
 What changed in Round 5:
 
-- **Stage 1 all-inside-string 64B fast path & 5-entry EOF sentinel (`json/stage1.clv`,
-  `wasm/stage1.clv`).** When a 64-byte block starts inside a string and contains no quotes
+- **Stage 1 all-inside-string 64B fast path & 5-entry EOF sentinel (`json/stage1.clvr`,
+  `wasm/stage1.clvr`).** When a 64-byte block starts inside a string and contains no quotes
   (`(inside & ~quoteRaw) == NO_RESULT`) and does not end on a backslash, `stage1` skips
   `bs`, `escapes`, `prefixXor`, operator classification and the 64-bit `v.lt(32)` mask,
   running only `minLane(v) < 32`, `utf8Block` and `flatten(prevStarts)` — lifting
@@ -201,17 +201,17 @@ What changed in Round 5:
   inside `prevStarts != 0` avoids reloading `room` on empty blocks; a 5-entry EOF sentinel
   (`idx[n..n+4] = inp.len.truncU32()`) lets stage 2 read ahead safely without per-token
   bounds checks.
-- **5-op NEON `minLane(v ^ splat(BACKSLASH)) != 0` key & string fast paths (`json/tape.clv`).**
+- **5-op NEON `minLane(v ^ splat(BACKSLASH)) != 0` key & string fast paths (`json/tape.clvr`).**
   For object keys (`klen = q2 -% q -% 2 <= 31`) and string values (`slen = pNext -% p -% 2`),
   checking `buf[end] == QUOTE` plus `minLane(v ^ BACKSLASH) != 0` replaces the 20-instruction
   64-lane `concat`/`laneMask`/`rbit`/`clz` sequence with 5 NEON ops (`eor`, `eor`, `umin`,
   `uminv`, `fmov`) for short keys/strings and 8 ops per 32 bytes for long strings.
-- **Stage 2 register-pressure & scope compaction (`json/tape.clv`).** Packed
+- **Stage 2 register-pressure & scope compaction (`json/tape.clvr`).** Packed
   `(isObj << 63) | (cnt << 32) | open` into one `U64` `scope` word (`tbz`/`tbnz` on bit 63,
   1-word stack), replaced the spilled `step` counter with `while (i < n) decreases (n - i)`
   using the EOF sentinel, peeled the 1st close before the multi-close loop, and unified the
   tape room check once per iteration — dropping `_clever_json_parse` stack ops from 118 to 66.
-- **Numeric array fast loop & number parser tuning (`json/tape.clv`, `json/number.clv`).**
+- **Numeric array fast loop & number parser tuning (`json/tape.clvr`, `json/number.clvr`).**
   Added `parseNumericTree` for nested/flat numeric arrays (`canada`, `citm_catalog`),
   inline `fastInt64` + out-of-line `parseNumFallback`, an 8+1-digit integer shortcut for
   9-digit IDs, parallel `w * 10^15 + (d12 * 1000 + tail3)` fraction accumulation, and
@@ -269,25 +269,25 @@ What changed in Round 4:
   are shared across callers so clang keeps all four out of line, shrinking
   `_clever_json_parse` from 3,006 to 1,297 instructions and giving stage 1 and stage 2
   separate register allocations.
-- **Stage 1 (`json/stage1.clv`, `wasm/stage1.clv`).** Top-level `if (!checkEscapes)` split
+- **Stage 1 (`json/stage1.clvr`, `wasm/stage1.clvr`).** Top-level `if (!checkEscapes)` split
   so `parse` runs a clean 64-byte pipelined loop (`scanBlockParse` + `utf8Block` overlapped
   with `flatten(prevStarts)`) with zero escape-check branches or live `bad`/`high` state;
   branchless `escapes` (matching simdjson's arm64 kernel); simdjson's `(v +% 3) >> 4`
   operator lookup (4 fewer NEON instructions per block); `if (inside != 0)` guard around
   `v.lt(32)`; stepped `4 + 4 + 4` `flatten` with out-of-line `flattenTail`.
-- **Stage 2 strings (`json/strings.clv`).** Peeled 32-byte unescaped fast path using a
+- **Stage 2 strings (`json/strings.clvr`).** Peeled 32-byte unescaped fast path using a
   single 64-lane `laneMask(concat(bs, quote))` + `((bs - 1) & q) != 0` (proven by `bv` law
   `bs_quote_first`); inline 32-byte unescaped continuation loop for `>= 32`-byte value
   strings (eliminating call/spill overhead on URLs in `github_events`, `twitter` and
   `gsoc-2018`); out-of-line `copyStringEscape` with 4 pre-shifted `U32` hex tables
   (`HEX_S12..HEX_S0`, proven by `decide` law `hex_shift_tables`), 3-byte BMP `storeLe32`
   fast path, unlimited `\u` run loop, and instant closing-quote exit after `\u` runs.
-- **Stage 2 numbers (`json/number.clv`).** 64-byte slice-view `fastNumber64` (zero per-byte
+- **Stage 2 numbers (`json/number.clvr`).** 64-byte slice-view `fastNumber64` (zero per-byte
   end checks, zero `min(c, len - p)` clamps, zero `POW10` table loads); parallel 8-digit
   (`eightDigits`) + 4-digit (`fourDigits`, `not_digits32_swar` proven by `bv`) + 2/3-digit
   tail fraction tree cutting the `canada.json` multiply chain from 15 to ~6 cycles; single
   shared `eiselLemire` call and out-of-line `numberSlow`.
-- **Stage 2 tape loop (`json/tape.clv`).** Single `buf` + `len` parameter (dropping the
+- **Stage 2 tape loop (`json/tape.clvr`).** Single `buf` + `len` parameter (dropping the
   duplicate `inp` slice), unified `tapeRoom = tape.len - 4`, packed `kd = (d2 << 8) | kind`
   in one register, and single-load comma/close transitions.
 
@@ -493,8 +493,8 @@ twitter's parse as it was fixed in Round 3 (one run each, GB/s, on the loaded ho
 of that session.
 
 1. **Table lookups.** `lookup16` has no SIMD128 branch in the C helper and ran lane by
-   lane through memory; `clmulLo` ran its 64-step reference loop. wasm/stage1.clv
-   classifies by compares and wasm/utf8.clv validates UTF-8 by compares (the range check
+   lane through memory; `clmulLo` ran its 64-step reference loop. wasm/stage1.clvr
+   classifies by compares and wasm/utf8.clvr validates UTF-8 by compares (the range check
    that came before the lookup algorithm); the prefix xor is six shifts. With item 2:
    0.085 to 1.08.
 2. **The bitmasks.** clang's vectorizers merged a block's four 16-lane `i8x16.bitmask`es
@@ -506,7 +506,7 @@ of that session.
    to 1.19.
 4. **`ctz` and `clz`.** Clever's wasm legalization expands both into a six-step binary
    search before clang sees the C. The index writer counts trailing zeros 8 to 16 times
-   per block. bits.clv's de Bruijn forms (a multiply and a 64-entry table) are cheaper, and
+   per block. bits.clvr's de Bruijn forms (a multiply and a 64-entry table) are cheaper, and
    LLVM recognizes the trailing-zero one and emits `i64.ctz` (401 of them in the module).
    1.19 to 1.54.
 

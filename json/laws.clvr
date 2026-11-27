@@ -172,7 +172,7 @@ law escapes_fixed_point(bs: U64, carry: U64): carry > 1u64
 
 // ---- bit counts ------------------------------------------------------------------------------
 
-// the wasm build's counts (bits.clv, wasm/target.clv) equal the count instructions, 0
+// the wasm build's counts (bits.clvr, wasm/target.clvr) equal the count instructions, 0
 // included (tested: the table lookup is outside the bit-blaster's fragment of words)
 law tz_debruijn(x: U64): tzDeBruijn(x) == ctz(x)
 law lz_debruijn(x: U64): lzDeBruijn(x) == clz(x)

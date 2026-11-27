@@ -5,9 +5,9 @@ package json
 // The trailing and leading zero bits of a word without a count instruction: the lowest (or,
 // after smearing, the highest) set bit alone, times a de Bruijn sequence, puts that bit's
 // position in a unique top 6 bits, which a 64-entry table maps back. The wasm build counts
-// with these (wasm/target.clv): Clever's wasm legalization expands `ctz` and `clz` into a
+// with these (wasm/target.clvr): Clever's wasm legalization expands `ctz` and `clz` into a
 // six-step binary search, and this is four or five operations and a load. Laws tz_debruijn
-// and lz_debruijn (laws.clv): they equal `ctz` and `clz` for every word, 0 included.
+// and lz_debruijn (laws.clvr): they equal `ctz` and `clz` for every word, 0 included.
 
 const DEBRUIJN: U64 = 0x03F7_9D71_B4CB_0A89
 

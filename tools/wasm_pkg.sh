@@ -7,6 +7,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 d=out/wasm/json
 rm -rf "$d"; mkdir -p "$d"
-cp json/*.clv json/clever.toml "$d/"
-cp wasm/*.clv "$d/"
-echo "$d/json.clv"
+cp json/*.clvr json/clever.toml "$d/"
+cp wasm/*.clvr "$d/"
+echo "$d/json.clvr"

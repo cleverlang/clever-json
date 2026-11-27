@@ -9,8 +9,8 @@ dir=$1; op=$2; rounds=${3:-7}; files=${4:-twitter,canada,citm_catalog,gsoc-2018,
 export CLEVER_TV=${CLEVER_TV:-strict}
 build() { # PKGDIR OUT
   mkdir -p "$2"
-  tools/clever.sh c "$1/json.clv" -o "$2/clever_json.c" > "$2/log" 2>&1 || { cat "$2/log"; exit 1; }
-  tools/clever.sh header "$1/json.clv" -o "$2/clever_json.h"
+  tools/clever.sh c "$1/json.clvr" -o "$2/clever_json.c" > "$2/log" 2>&1 || { cat "$2/log"; exit 1; }
+  tools/clever.sh header "$1/json.clvr" -o "$2/clever_json.h"
   clang -O3 -mcpu=native -c "$2/clever_json.c" -o "$2/clever_json.o"
   clang++ -std=c++20 -O3 -mcpu=native -DCLEVER_JSON_HAS_WRITE -Ideps/simdjson/singleheader -Ideps/yyjson/src -I"$2" \
     bench/c/bench.cpp "$2/clever_json.o" out/ref/simdjson.o out/ref/yyjson.o -o "$2/bench"

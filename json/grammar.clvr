@@ -7,7 +7,7 @@ package json
 const MAX_DEPTH: U64 = 1024
 
 // The `stack` buffer: two words per open array or object (the parse; the validator uses
-// one), then the 2 BIG words of exact.clv's big integers.
+// one), then the 2 BIG words of exact.clvr's big integers.
 const STACK_SIZE: U64 = 2 * MAX_DEPTH + 2 * BIG
 
 // The byte where token `i` starts, or 0 after the last token (or past either buffer).

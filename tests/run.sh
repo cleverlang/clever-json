@@ -18,7 +18,7 @@
 #  4. wasm: `clever wasm` (LLVM, of the wasm package: tools/wasm_pkg.sh) and
 #     `clever wasm --direct` (of json/), the same inputs under node --no-maglev, equal to
 #     the model; the wasm package has the obligations of step 1 too
-#  5. dist/ is what tools/dist.sh makes of the sources now; json/tables_write.clv is what
+#  5. dist/ is what tools/dist.sh makes of the sources now; json/tables_write.clvr is what
 #     tools/gen_tables.py makes
 #
 # Needs clang, node, python3, cargo (offline) and deps/ (tools/fetch_deps.sh). Heavy steps
@@ -36,27 +36,27 @@ step() { echo "== $*"; }
 [[ -d deps/simdjson && -d deps/yyjson && -d deps/simdjson-data ]] || fail "deps/ is missing: run tools/fetch_deps.sh"
 
 step "obligations"
-$C check json/json.clv > /dev/null
-python3 -I tools/gen_tables.py --check || fail "json/tables_write.clv is stale"
-tools/heavy.sh tools/prove.sh json/json.clv "$OUT/json.proofs.json" > "$OUT/prove.log" 2>&1 \
+$C check json/json.clvr > /dev/null
+python3 -I tools/gen_tables.py --check || fail "json/tables_write.clvr is stale"
+tools/heavy.sh tools/prove.sh json/json.clvr "$OUT/json.proofs.json" > "$OUT/prove.log" 2>&1 \
   || { cat "$OUT/prove.log"; fail "clever prove"; }
-tools/heavy.sh tools/prove.sh json/laws.clv "$OUT/laws.proofs.json" > "$OUT/laws.log" 2>&1 \
-  || { cat "$OUT/laws.log"; fail "clever prove json/laws.clv"; }
+tools/heavy.sh tools/prove.sh json/laws.clvr "$OUT/laws.proofs.json" > "$OUT/laws.log" 2>&1 \
+  || { cat "$OUT/laws.log"; fail "clever prove json/laws.clvr"; }
 cat "$OUT/laws.log" >> "$OUT/prove.log"
 if grep -Eq '^(FAILED|failed)' "$OUT/prove.log"; then cat "$OUT/prove.log"; fail "a proof fails"; fi
 for law in $(grep -E '^unproven' "$OUT/prove.log" | awk '{print $2}'); do
   grep -qx "$law" tests/tested_laws.txt || fail "law $law is not proven and not in tests/tested_laws.txt"
-  $C test json/laws.clv --law "$law" --n 20000 > "$OUT/test.log" 2>&1 || { cat "$OUT/test.log"; fail "law $law fails its test"; }
+  $C test json/laws.clvr --law "$law" --n 20000 > "$OUT/test.log" 2>&1 || { cat "$OUT/test.log"; fail "law $law fails its test"; }
 done
 laws=$(grep -c '^proven' "$OUT/prove.log" || true)
 tested=$(grep -c '^unproven' "$OUT/prove.log" || true)
 grep '^noabort' "$OUT/prove.log" | sed -E 's/ +/ /g' | diff -u tests/noabort.expect - \
   || fail "the @noabort obligations differ from tests/noabort.expect"
 tools/heavy.sh tools/build_c.sh > "$OUT/build.log" 2>&1 || { cat "$OUT/build.log"; fail "build (clever c --require-noabort)"; }
-sites=$(tools/heavy.sh python3 tools/sites.py json/json.clv 2>&1 | grep -c '\.clv:' || true)
-[[ $sites == 0 ]] || { python3 tools/sites.py json/json.clv; fail "trap sites left"; }
-wsites=$(tools/heavy.sh python3 tools/sites.py json/json.clv --target wasm 2>&1 | grep -c '\.clv:' || true)
-[[ $wsites == 0 ]] || { python3 tools/sites.py json/json.clv --target wasm; fail "trap sites left (wasm)"; }
+sites=$(tools/heavy.sh python3 tools/sites.py json/json.clvr 2>&1 | grep -c '\.clvr:' || true)
+[[ $sites == 0 ]] || { python3 tools/sites.py json/json.clvr; fail "trap sites left"; }
+wsites=$(tools/heavy.sh python3 tools/sites.py json/json.clvr --target wasm 2>&1 | grep -c '\.clvr:' || true)
+[[ $wsites == 0 ]] || { python3 tools/sites.py json/json.clvr --target wasm; fail "trap sites left (wasm)"; }
 # the wasm package (json/ with wasm/'s files, the LLVM route's source): the same obligations
 wpkg=$(tools/wasm_pkg.sh)
 $C check "$wpkg" > /dev/null
@@ -64,10 +64,10 @@ tools/heavy.sh tools/prove.sh "$wpkg" "$OUT/wasm.proofs.json" > "$OUT/wasm-prove
   || { cat "$OUT/wasm-prove.log"; fail "clever prove (wasm package)"; }
 grep '^noabort' "$OUT/wasm-prove.log" | sed -E 's/ +/ /g' | diff -u tests/noabort.expect - \
   || fail "the wasm package's @noabort obligations differ from tests/noabort.expect"
-psites=$(tools/heavy.sh python3 tools/sites.py "$wpkg" --target wasm 2>&1 | grep -c '\.clv:' || true)
+psites=$(tools/heavy.sh python3 tools/sites.py "$wpkg" --target wasm 2>&1 | grep -c '\.clvr:' || true)
 [[ $psites == 0 ]] || { python3 tools/sites.py "$wpkg" --target wasm; fail "trap sites left (wasm package)"; }
 [[ $(grep -v '^ \*' out/c/clever_json.c | grep -c '__builtin_trap()' || true) == 0 ]] || fail "a trap call in the emitted C"
-grep -nE '\bunsafe\b' json/*.clv wasm/*.clv | grep -vE '^[^:]+:[0-9]+:\s*//' && fail "unsafe in json/ or wasm/"
+grep -nE '\bunsafe\b' json/*.clvr wasm/*.clvr | grep -vE '^[^:]+:[0-9]+:\s*//' && fail "unsafe in json/ or wasm/"
 echo "   $laws laws proven$([[ $tested != 0 ]] && echo ", $tested tested"); $(grep -c . tests/noabort.expect) exports @noabort(strict); no trap site"
 
 step "JSONTestSuite"

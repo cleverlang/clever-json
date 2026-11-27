@@ -2,16 +2,16 @@ package json
 
 // ---- stage 1 for wasm: masks of one block -----------------------------------------------
 //
-// The wasm build's copy of json/stage1.clv (tools/wasm_pkg.sh puts it in place of that
+// The wasm build's copy of json/stage1.clvr (tools/wasm_pkg.sh puts it in place of that
 // file). Its masks use only what SIMD128 has: byte compares, and, or, and one bitmask per
-// 16 lanes. json/stage1.clv's table lookups (`lookup16`) have no SIMD128 instruction that
+// 16 lanes. json/stage1.clvr's table lookups (`lookup16`) have no SIMD128 instruction that
 // clang's C reaches, and the LLVM route ran them lane by lane. The differences from
-// json/stage1.clv: `spaces`, `classify` and `badEscapes` by compares, and `strings` and
+// json/stage1.clvr: `spaces`, `classify` and `badEscapes` by compares, and `strings` and
 // `block` test any lane before a bitmask (several instructions each on ARM64 engines).
 // Everything else is the same and must stay so (the gate checks both builds against the
 // model).
 
-// Bit i of the result is the xor of bits 0 .. i of `x`, by six shifts (as json/stage1.clv;
+// Bit i of the result is the xor of bits 0 .. i of `x`, by six shifts (as json/stage1.clvr;
 // law prefix_xor).
 inline fun prefixXor(x0: U64): U64 {
   var x = x0
@@ -38,7 +38,7 @@ inline fun spaces(v: Vec<U8, 64>): U64 =
 
 // The masks of one block of 64 bytes: (op, ws), where op holds , : [ ] { } and ws the
 // whitespace (`spaces`). With the 0x20 bit set, [ and ] become { and }, and no other byte
-// does. (Unlike json/stage1.clv's table, this leaves 0x0C and 0x1A scalars; a control
+// does. (Unlike json/stage1.clvr's table, this leaves 0x0C and 0x1A scalars; a control
 // character outside a string makes the text invalid either way, and stage 2 rejects it by
 // its byte.)
 inline fun classify(v: Vec<U8, 64>): (U64, U64) {
