@@ -14,4 +14,4 @@ export CLEVER_WASM_CFLAGS="-O3 -fno-slp-vectorize -fno-vectorize"
 mkdir -p out/wasm
 pkg=$(tools/wasm_pkg.sh)
 tools/clever.sh wasm "$pkg" --require-noabort -o out/wasm/clever_json.wasm > out/wasm/llvm.log 2>&1 || { cat out/wasm/llvm.log; exit 1; }
-tools/clever.sh wasm json/json.clv --require-noabort --direct -o out/wasm/clever_json.direct.wasm > out/wasm/direct.log 2>&1 || { cat out/wasm/direct.log; exit 1; }
+tools/clever.sh wasm src/json.clvr --require-noabort --direct -o out/wasm/clever_json.direct.wasm > out/wasm/direct.log 2>&1 || { cat out/wasm/direct.log; exit 1; }

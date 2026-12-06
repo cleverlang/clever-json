@@ -1,5 +1,7 @@
 package json
 
+import self.simd.*
+
 // The value of the 8 digits `x` (little-endian, the first digit in the low byte):
 // Johnny Lee's multiply-shift form (3 multiplies, shorter dependency chain; law `eight_digits`).
 inline fun eightDigits(x: U64): U64 {
@@ -803,7 +805,7 @@ fun parseNumFallback(buf: &Bytes, len: U64, p: U64, c: U8, ws: &mut Slice<U64>):
 
 // The number buf[p .. e) (valid; `numberEnd`'s ends) as its two tape words: an integer of
 // at most 20 digits that fits I64, or U64 above I64's range, exactly; anything else as the
-// nearest double (exact.clv, with `ws` its 2 BIG words of workspace). (w0, w1, false) when
+// nearest double (exact.clvr, with `ws` its 2 BIG words of workspace). (w0, w1, false) when
 // it is beyond the doubles. Shared by stage2Tape's slow path and standalone parseNumber
 // so clang keeps it out of line from stage2Tape.
 fun numberWords(buf: &Bytes, p: U64, e: U64, intEnd: U64, fracEnd: U64, ws: &mut Slice<U64>)

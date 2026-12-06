@@ -1,6 +1,10 @@
 package json
 
-// Queries over a tape (strings.clv has the format): the value after a value, an object's
+import self.simd.*
+import self.parse.*
+import self.write.*
+
+// Queries over a tape (strings.clvr has the format): the value after a value, an object's
 // member by key, an array's element by index, and JSON Pointer (RFC 6901). A value is named
 // by its tape index (1 is the root value). The tape is the caller's, so every index and link
 // is checked: a result is an index, NOT_FOUND, or an error (TAPE, POINTER).

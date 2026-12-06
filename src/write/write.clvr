@@ -1,6 +1,9 @@
 package json
 
-// The serializer: a tape (strings.clv has the format) back to minified JSON text.
+import self.simd.*
+import self.parse.*
+
+// The serializer: a tape (strings.clvr has the format) back to minified JSON text.
 //
 // Strings are escaped as RFC 8259 §7 requires and no more: `"` and `\` with a backslash,
 // the control characters as \b \f \n \r \t or \u00XX; every other byte (UTF-8, `/`, DEL)

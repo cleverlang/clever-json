@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# The wasm build's package: json/ with the files of wasm/ in place of json/'s namesakes
-# (stage 1 and UTF-8 validation by SIMD128 compares instead of table lookups and a
-# carry-less product), in out/wasm/json. Prints its entry file.
-#   tools/wasm_pkg.sh
+# The wasm build's package: src/ with the files of wasm/ in place of src/simd/'s namesakes
+# in out/wasm/json. Prints its entry file.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 d=out/wasm/json
-rm -rf "$d"; mkdir -p "$d"
-cp json/*.clv json/clever.toml "$d/"
-cp wasm/*.clv "$d/"
-echo "$d/json.clv"
+rm -rf "$d" && mkdir -p "$d"
+cp clever.toml "$d/"
+cp -R src "$d/src"
+cp wasm/*.clvr "$d/src/simd/"
+printf '%s\n' "$d/src/json.clvr"

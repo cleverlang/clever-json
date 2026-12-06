@@ -1,5 +1,7 @@
 package json
 
+import self.simd.*
+
 // Fast zero-spill path for numeric arrays and nested arrays of numbers (GeoJSON, meshes,
 // matrices, ID lists). Called after stage2Tape has opened an array '[' at depth `d0`
 // (`d0 == dBase + 1`, `scope0 = tOpen`, bit 63 == 0). Parses arbitrary nesting of '[', ']',
@@ -103,7 +105,7 @@ fun parseNumericTree(buf: &Bytes, len: U64, idx: &Slice<U32>, n: U64, iStart: U6
   (1u64, i, t, d, scope)
 }
 
-// Stage 2 with a tape (strings.clv has the format): the grammar of `walk`. Returns the
+// Stage 2 with a tape (strings.clvr has the format): the grammar of `walk`. Returns the
 // number of tape words, or an error. `buf` holds the document in [0 .. len) followed by
 // 64 bytes of padding. `scope` packs `(isObj << 63) | (cnt << 32) | open` in one U64 word
 // (cnt < n < 2^31 so bit 62 never carries into bit 63; `open < 2^32`), so each open scope

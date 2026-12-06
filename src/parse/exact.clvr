@@ -1,5 +1,7 @@
 package json
 
+import self.simd.*
+
 // The nearest double to any number text, however many digits it has (round to nearest,
 // ties to even), as fast_float and simdjson do it:
 //

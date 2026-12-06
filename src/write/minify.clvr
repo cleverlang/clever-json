@@ -1,5 +1,8 @@
 package json
 
+import self.simd.*
+import self.parse.*
+
 // ---- minify -----------------------------------------------------------------------------
 
 // Row b: the indices of the set bits of the byte b, in order, then 0x80 (beyond any

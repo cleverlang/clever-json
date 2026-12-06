@@ -6,6 +6,10 @@
 #include <stdint.h>
 
 /* a heap block (SPEC-v3 §2.4); hosts only hold handles */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct clv_block clv_block;
 
 /* export clever_json_idx_size
@@ -151,3 +155,6 @@ uint64_t clever_json_parse_number(const uint8_t *src, uint64_t src_len, uint64_t
  */
 uint64_t clever_json_number_ws_size(void);
 
+#ifdef __cplusplus
+}
+#endif

@@ -1,21 +1,26 @@
 package json
 
+public import self.simd.*
+public import self.parse.*
+public import self.write.*
+public import self.query.*
+
 // clever-json: a JSON (RFC 8259) validator, minifier and parser in the design of simdjson
 // (Langdale and Lemire, "Parsing Gigabytes of JSON per Second", VLDB Journal 28(6), 2019),
 // with no allocation and no trap: every export is `@noabort(strict)` (docs/DESIGN.md).
 //
-// Stage 1 (stage1.clv) reads the input 64 bytes at a time with vector instructions and
+// Stage 1 (stage1.clvr) reads the input 64 bytes at a time with vector instructions and
 // makes 64-bit masks of the bytes' classes: structural characters, whitespace, quotes,
 // backslashes and control characters. From the backslashes it finds the escaped
 // characters, from the unescaped quotes the inside of strings (a prefix xor, one
 // carry-less multiplication by all ones), and from both the bytes where a token starts,
-// whose positions it writes to an index. It also validates UTF-8 (utf8.clv). Stage 2 walks
-// the index: nesting, the value grammar, literals and numbers (validate.clv), and for the
-// parse it writes the tape (tape.clv). The minifier is stage 1's masks alone (minify.clv).
+// whose positions it writes to an index. It also validates UTF-8 (utf8.clvr). Stage 2 walks
+// the index: nesting, the value grammar, literals and numbers (validate.clvr), and for the
+// parse it writes the tape (tape.clvr). The minifier is stage 1's masks alone (minify.clvr).
 //
 // The C ABI (`clever header`): a `&Bytes` is a pointer and a length, a `&mut Slice<U32>` a
 // pointer to uint32_t and a count, and so on. Results that are sizes are errors when
-// clever_json_is_error says so, with clever_json_error_code giving the JE_ code (chars.clv).
+// clever_json_is_error says so, with clever_json_error_code giving the JE_ code (chars.clvr).
 //
 //   clever_json_validate(inp, idx, stack)       0 or the error code
 //   clever_json_minify(inp, out)                the length written to out, or an error
@@ -83,7 +88,7 @@ export fun clever_json_strs_size(len: U64): U64 = if (len < MAX_LEN) { 2 * len +
 
 // Parses the JSON text `buf[0 .. len)`; `buf` holds at least clever_json_padding() more
 // bytes (any values), like simdjson's padded input. Returns the number of tape words
-// (tape.clv has the format), or an error.
+// (tape.clvr has the format), or an error.
 @noabort(strict)
 export fun clever_json_parse(buf: &Bytes, len: U64, idx: &mut Slice<U32>, tape: &mut Slice<U64>,
   strs: &mut Bytes, stack: &mut Slice<U64>): U64 {

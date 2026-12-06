@@ -47,7 +47,7 @@ from a wasm-specific stage 1) or by Clever's own emitter.
 
 | Path | What |
 |---|---|
-| `json/` | the Clever package `json`: `stage1` (64-byte vector masks), `utf8`, `bits` and `target` (bit counts per target), `validate`, `grammar`, `minify`, `strings`, `number`, `exact`, `tape`, `write`, `tables_write` (generated), `query`, `unescape`, `laws`, `chars`; the exports are in `json.clv` |
+| `json/` | the Clever package `json`: `stage1` (64-byte vector masks), `utf8`, `bits` and `target` (bit counts per target), `validate`, `grammar`, `minify`, `strings`, `number`, `exact`, `tape`, `write`, `tables_write` (generated), `query`, `unescape`, `laws`, `chars`; the exports are in `json.clvr` |
 | `wasm/` | the wasm build's files: `stage1` and `utf8` by SIMD128 compares instead of table lookups, `target` (de Bruijn bit counts); `tools/wasm_pkg.sh` puts them in place of json/'s namesakes |
 | `dist/` | the drop-in files: `clever_json.c`, `clever_json.h`, `clever_json.wasm` (`--direct`), `clever_json.simd.wasm` (LLVM, from the wasm package); the gate regenerates them byte for byte |
 | `tests/` | the gate (`run.sh`), the model, the differential test, the C and wasm drivers, the reference drivers (`ref/refs.cpp`), JSONTestSuite (vendored, MIT) |
@@ -99,7 +99,7 @@ uint64_t n = clever_json_write(tape, tn, words, strs, sn, out, wn, stack, kn);
 | `clever_json_*_size`, `_padding`, `_max_len` | buffer sizes |
 | `clever_json_is_error(r)`, `clever_json_error_code(r)` | results that are sizes carry errors as `2^64 - code` |
 
-Error codes (`json/chars.clv`):
+Error codes (`json/chars.clvr`):
 
 | code | name | meaning |
 |---|---|---|
@@ -156,7 +156,7 @@ Needs clang, node, python3, cargo (offline) and `deps/` (`tools/fetch_deps.sh`: 
 
 ## Provenance
 
-The stage 1 and stage 2 code started as `bench/json/json.clv` in the cleverlang repository
+The stage 1 and stage 2 code started as `bench/json/json.clvr` in the cleverlang repository
 (commit 1e23a4d5). It was correct but not total: 403 trap sites were left after
 optimization. NOTICE has the attributions: simdutf's UTF-8 tables, and simdjson's stage 1
 formulas, from which no code was copied. The writer's digit routine and Schubfach's table

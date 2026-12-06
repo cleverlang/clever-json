@@ -11,8 +11,8 @@ pkg=${PKG:-json}; o=${OUT:-out/bench}
 mkdir -p "$o"
 tools/build_refs.sh
 req=--require-noabort; [[ ${EXPERIMENT:-0} == 1 ]] && req=""
-tools/clever.sh c "$pkg/json.clv" $req -o "$o/clever_json.c" > "$o/noabort.log" 2>&1 || { cat "$o/noabort.log"; exit 1; }
-tools/clever.sh header "$pkg/json.clv" -o "$o/clever_json.h"
+tools/clever.sh c "$pkg/json.clvr" $req -o "$o/clever_json.c" > "$o/noabort.log" 2>&1 || { cat "$o/noabort.log"; exit 1; }
+tools/clever.sh header "$pkg/json.clvr" -o "$o/clever_json.h"
 extra=""; grep -q clever_json_write "$o/clever_json.h" && extra="-DCLEVER_JSON_HAS_WRITE"
 clang $CFLAGS -c "$o/clever_json.c" -o "$o/clever_json.o"
 clang++ -std=c++20 $CFLAGS $extra -Ideps/simdjson/singleheader -Ideps/yyjson/src -I"$o" bench/c/bench.cpp \

@@ -1,5 +1,7 @@
 package json
 
+import self.simd.*
+
 // ---- parse: the tape --------------------------------------------------------------------
 
 // The tape (simdjson's design) is a sequence of U64 words, the type in the top byte:
@@ -12,7 +14,7 @@ package json
 //   'l' / 'u'       an integer; the next word is its value as I64 (two's complement) / as a
 //                   U64 above the I64 range
 //   'd'             any other number: the next word is the bits of the nearest double
-//                   (correctly rounded, however many digits; exact.clv)
+//                   (correctly rounded, however many digits; exact.clvr)
 //   't' 'f' 'n'     true, false, null
 
 inline fun word(kind: U8, payload: U64): U64 = (kind.toU64() << 56) | payload
