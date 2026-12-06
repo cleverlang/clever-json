@@ -1,5 +1,7 @@
 package json
 
+import self.simd.*
+
 // The value of the 8 digits `x` (little-endian, the first digit in the low byte):
 // Johnny Lee's multiply-shift form (3 multiplies, shorter dependency chain; law `eight_digits`).
 inline fun eightDigits(x: U64): U64 {

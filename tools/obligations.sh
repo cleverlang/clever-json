@@ -6,8 +6,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 export CLEVER_TV=${CLEVER_TV:-strict}
 mkdir -p out
-tools/clever.sh expand json/json.clvr > out/expand.clvr
-tools/clever.sh c json/json.clvr --require-noabort -o out/oblig.c 2>&1 | grep -E 'FAILED' | grep -E "${1:-.}" \
+tools/clever.sh expand src/json.clvr > out/expand.clvr
+tools/clever.sh c src/json.clvr --require-noabort -o out/oblig.c 2>&1 | grep -E 'FAILED' | grep -E "${1:-.}" \
   | sed 's/.*FAILED (sites //; s/)$//' | tr ';' '\n' | sed 's/^ *//' | sort | uniq -c | sort -rn \
   | while read -r cnt fn rest; do
       l=$(echo "$rest" | grep -oE 'at [0-9]+:[0-9]+' | head -1 | sed 's/at //; s/:.*//')

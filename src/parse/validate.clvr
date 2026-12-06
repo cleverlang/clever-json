@@ -1,5 +1,7 @@
 package json
 
+import self.simd.*
+
 // Stage 2 without a tape: is the token sequence one JSON text (RFC 8259 §2), with at most
 // MAX_DEPTH arrays and objects nested in one another (empty ones count)? Returns JE_OK or
 // the first error. States: 0 a value, 1 a key and its colon, 2 after a value. Per open

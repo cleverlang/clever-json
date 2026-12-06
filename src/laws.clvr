@@ -1,5 +1,10 @@
 package json
 
+import self.simd.*
+import self.parse.*
+import self.write.*
+import self.query.*
+
 // Laws: what the word-level tricks compute, each against a reference written byte by byte
 // or by the definition, proven by the Clever kernel (`clever prove`, bit-blasting with the
 // standard axioms only). docs/DESIGN.md ("What is proven, what is tested") lists them with

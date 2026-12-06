@@ -1,5 +1,7 @@
 package json
 
+import self.simd.*
+
 // The standalone string and number parsers, for callers that hold one JSON string or number
 // rather than a document.
 

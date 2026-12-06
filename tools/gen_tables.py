@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Generates json/tables_write.clvr: Schubfach's table of 126-bit powers of ten (Giulietti,
+"""Generates src/write/tables_write.clvr: Schubfach's table of 126-bit powers of ten (Giulietti,
 "The Schubfach way to render doubles", 2021, §9.8.3): for k = -324 .. 292, g = floor(10^-k
 2^(125 - floor(-k log2 10))) + 1, in [2^125, 2^126), as two words g >> 63 and g mod 2^63 at
 SCH_G[2 (k + 324)] and SCH_G[2 (k + 324) + 1], computed with Python's exact integers.
 
-  tools/gen_tables.py [--check]     --check: fail if json/tables_write.clvr is not this output
+  tools/gen_tables.py [--check]     --check: fail if src/write/tables_write.clvr is not this output
 """
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "json", "tables_write.clvr")
+OUT = os.path.join(ROOT, "src", "write", "tables_write.clvr")
 K_MIN, K_MAX = -324, 292
 
 
@@ -66,7 +66,7 @@ def main(argv):
     text = render(table())
     if "--check" in argv:
         if open(OUT).read() != text:
-            print("json/tables_write.clvr is stale: run tools/gen_tables.py")
+            print("src/write/tables_write.clvr is stale: run tools/gen_tables.py")
             return 1
         return 0
     open(OUT, "w").write(text)

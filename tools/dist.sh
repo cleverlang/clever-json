@@ -12,9 +12,9 @@ cd "$(dirname "$0")/.."
 d=${1:-dist}
 mkdir -p "$d"
 export CLEVER_TV=strict
-tools/clever.sh c json/json.clvr --require-noabort -o "$d/clever_json.c" > /dev/null
-tools/clever.sh header json/json.clvr -o "$d/clever_json.h"
-tools/clever.sh wasm json/json.clvr --require-noabort --direct -o "$d/clever_json.wasm" > /dev/null
+tools/clever.sh c src/json.clvr --require-noabort -o "$d/clever_json.c" > /dev/null
+tools/clever.sh header src/json.clvr -o "$d/clever_json.h"
+tools/clever.sh wasm src/json.clvr --require-noabort --direct -o "$d/clever_json.wasm" > /dev/null
 pkg=$(tools/wasm_pkg.sh)
 CLEVER_WASM_CFLAGS="-O3 -fno-slp-vectorize -fno-vectorize" \
   tools/clever.sh wasm "$pkg" --require-noabort -o "$d/clever_json.simd.wasm" > /dev/null

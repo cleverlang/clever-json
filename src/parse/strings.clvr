@@ -1,5 +1,7 @@
 package json
 
+import self.simd.*
+
 // ---- parse: the tape --------------------------------------------------------------------
 
 // The tape (simdjson's design) is a sequence of U64 words, the type in the top byte:

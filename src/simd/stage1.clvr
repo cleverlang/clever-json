@@ -1,5 +1,7 @@
 package json
 
+import self.parse.*
+
 // ---- stage 1: masks of one block --------------------------------------------------------
 
 inline fun prefixXor(x0: U64): U64 {

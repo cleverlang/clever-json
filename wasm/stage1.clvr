@@ -1,5 +1,7 @@
 package json
 
+import self.parse.*
+
 // ---- stage 1 for wasm: masks of one block -----------------------------------------------
 //
 // The wasm build's copy of json/stage1.clvr (tools/wasm_pkg.sh puts it in place of that

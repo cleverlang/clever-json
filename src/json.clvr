@@ -1,5 +1,10 @@
 package json
 
+public import self.simd.*
+public import self.parse.*
+public import self.write.*
+public import self.query.*
+
 // clever-json: a JSON (RFC 8259) validator, minifier and parser in the design of simdjson
 // (Langdale and Lemire, "Parsing Gigabytes of JSON per Second", VLDB Journal 28(6), 2019),
 // with no allocation and no trap: every export is `@noabort(strict)` (docs/DESIGN.md).
