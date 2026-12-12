@@ -91,6 +91,9 @@ typedef int64_t clv_v2i64 __attribute__((vector_size(16)));
 #if defined(__ARM_NEON) && !defined(CLEVER_NO_HW)
 #include <arm_neon.h>
 #endif
+#if defined(__x86_64__) && !defined(CLEVER_NO_HW)
+#include <immintrin.h>
+#endif
 #if defined(__SSSE3__) && !defined(CLEVER_NO_HW)
 #include <tmmintrin.h>
 #endif
@@ -18423,7 +18426,11 @@ uint64_t clv_f45_json___simd__stage1(const uint8_t *restrict v0_inp, uint64_t v1
                 goto L11_inl_308_exit;
               }
               L11_inl_308_exit:;
+              #if defined(__x86_64__) && !defined(CLEVER_NO_HW) && defined(__AVX512F__) && defined(__AVX512BW__)
+              v302_pr = (clv_v64u8)_mm512_add_epi8((__m512i)(v51_pr), (__m512i)(v301_pr));
+              #else
               v302_pr = v51_pr + v301_pr;
+              #endif
               v300_pr = (clv_v16u8){(uint8_t)(255u), (uint8_t)(0u), (uint8_t)(44u), (uint8_t)(58u), (uint8_t)(0u), (uint8_t)(91u), (uint8_t)(93u), (uint8_t)(123u), (uint8_t)(125u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u)};
               v303_pr = v302_pr >> 4;
               v304_pr = clv_lookup16_64(v300_pr, v303_pr);
@@ -19096,7 +19103,11 @@ uint64_t clv_f45_json___simd__stage1(const uint8_t *restrict v0_inp, uint64_t v1
               goto L53_inl_717_exit;
             }
             L53_inl_717_exit:;
+            #if defined(__x86_64__) && !defined(CLEVER_NO_HW) && defined(__AVX512F__) && defined(__AVX512BW__)
+            v711_pr = (clv_v64u8)_mm512_add_epi8((__m512i)(v109_pr), (__m512i)(v710_pr));
+            #else
             v711_pr = v109_pr + v710_pr;
+            #endif
             v709_pr = (clv_v16u8){(uint8_t)(255u), (uint8_t)(0u), (uint8_t)(44u), (uint8_t)(58u), (uint8_t)(0u), (uint8_t)(91u), (uint8_t)(93u), (uint8_t)(123u), (uint8_t)(125u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u)};
             v712_pr = v711_pr >> 4;
             v713_pr = clv_lookup16_64(v709_pr, v712_pr);
@@ -19472,7 +19483,11 @@ uint64_t clv_f45_json___simd__stage1(const uint8_t *restrict v0_inp, uint64_t v1
           goto L81_inl_1126_exit;
         }
         L81_inl_1126_exit:;
+        #if defined(__x86_64__) && !defined(CLEVER_NO_HW) && defined(__AVX512F__) && defined(__AVX512BW__)
+        v1120_pr = (clv_v64u8)_mm512_add_epi8((__m512i)(v151_pr), (__m512i)(v1119_pr));
+        #else
         v1120_pr = v151_pr + v1119_pr;
+        #endif
         v1118_pr = (clv_v16u8){(uint8_t)(255u), (uint8_t)(0u), (uint8_t)(44u), (uint8_t)(58u), (uint8_t)(0u), (uint8_t)(91u), (uint8_t)(93u), (uint8_t)(123u), (uint8_t)(125u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u), (uint8_t)(0u)};
         v1121_pr = v1120_pr >> 4;
         v1122_pr = clv_lookup16_64(v1118_pr, v1121_pr);

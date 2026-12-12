@@ -1,7 +1,27 @@
 # clever-json
 
+## Build from source
+
+With [CleverLang 0.2.3](https://github.com/cleverlang/cleverlang/releases/tag/v0.2.3) on your PATH, run the following from this directory.
+
+```sh
+mkdir -p out
+clever c src/json.clvr --require-noabort -o out/clever_json.c
+clever header src/json.clvr -o out/clever_json.h
+```
+
+## Benchmark scope
+
+[Benchmarks](BENCHMARKS.md) measure library calls in a running process. Round 5 covers native parsing, validation, minification and serialization against other JSON libraries. See the [raw runs](bench/results/) for the measured revisions. They exclude command startup and filesystem traversal. These are historical measurements, and the release packaging step did not repeat them.
+
+## License
+
+[Apache 2.0 with LLVM exceptions](LICENSE). See [NOTICE](NOTICE) for third-party attribution.
+
+## Overview
+
 A JSON (RFC 8259) validator, minifier, parser, query engine, string unescaper, number
-parser and serializer, written in [Clever](../cleverlang) after simdjson's two-stage design.
+parser and serializer, written in [Clever](https://github.com/cleverlang/cleverlang) after simdjson's two-stage design.
 It compiles to one C file with a plain C ABI and to WebAssembly, by the LLVM route (SIMD128,
 from a wasm-specific stage 1) or by Clever's own emitter.
 
@@ -47,8 +67,8 @@ from a wasm-specific stage 1) or by Clever's own emitter.
 
 | Path | What |
 |---|---|
-| `json/` | the Clever package `json`: `stage1` (64-byte vector masks), `utf8`, `bits` and `target` (bit counts per target), `validate`, `grammar`, `minify`, `strings`, `number`, `exact`, `tape`, `write`, `tables_write` (generated), `query`, `unescape`, `laws`, `chars`; the exports are in `json.clvr` |
-| `wasm/` | the wasm build's files: `stage1` and `utf8` by SIMD128 compares instead of table lookups, `target` (de Bruijn bit counts); `tools/wasm_pkg.sh` puts them in place of json/'s namesakes |
+| `src/` | the Clever package `json`: `stage1` (64-byte vector masks), `utf8`, `bits` and `target` (bit counts per target), `validate`, `grammar`, `minify`, `strings`, `number`, `exact`, `tape`, `write`, `tables_write` (generated), `query`, `unescape`, `laws`, `chars`; the exports are in `json.clvr` |
+| `wasm/` | the wasm build's files: `stage1` and `utf8` by SIMD128 compares instead of table lookups, `target` (de Bruijn bit counts); `tools/wasm_pkg.sh` puts them in place of their counterparts under `src/simd/` |
 | `dist/` | the drop-in files: `clever_json.c`, `clever_json.h`, `clever_json.wasm` (`--direct`), `clever_json.simd.wasm` (LLVM, from the wasm package); the gate regenerates them byte for byte |
 | `tests/` | the gate (`run.sh`), the model, the differential test, the C and wasm drivers, the reference drivers (`ref/refs.cpp`), JSONTestSuite (vendored, MIT) |
 | `bench/` | `c/bench.cpp` (Clever, simdjson, yyjson in one process), `rust/` (serde_json, sonic-rs), `wasm/` (`run.sh`), `run.py`, `report.py`, `compare.py` (round to round), `results/` |
@@ -99,7 +119,7 @@ uint64_t n = clever_json_write(tape, tn, words, strs, sn, out, wn, stack, kn);
 | `clever_json_*_size`, `_padding`, `_max_len` | buffer sizes |
 | `clever_json_is_error(r)`, `clever_json_error_code(r)` | results that are sizes carry errors as `2^64 - code` |
 
-Error codes (`json/chars.clvr`):
+Error codes (`src/simd/chars.clvr`):
 
 | code | name | meaning |
 |---|---|---|

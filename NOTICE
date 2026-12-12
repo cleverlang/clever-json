@@ -1,14 +1,21 @@
-clever-json (json/*.clv, which began as bench/json/json.clv of the cleverlang repository)
+clever-json
+Copyright 2026 betterclever
+
+Original code is licensed under the Apache License, Version 2.0, with LLVM
+Exceptions (SPDX: Apache-2.0 WITH LLVM-exception). See LICENSE.
+Third-party material retains its respective license.
+
+clever-json (src/**/*.clvr, which began as bench/json/json.clv of the cleverlang repository)
 adapts material from two projects.
 
-1. The UTF-8 classification tables and lookup algorithm (json/utf8.clv: utf8Check16, utf8Unfinished,
+1. The UTF-8 classification tables and lookup algorithm (src/simd/utf8.clvr: utf8Check16, utf8Unfinished,
    utf8Block) are cleverlang bench/utf8/validate.clv's, adapted from simdutf,
    src/generic/utf8_validation/utf8_lookup4_algorithm.h, commit
    63e59983e8f7c3eda3e90d0d9b8125f203496cc4 (MIT license).
    Algorithm: John Keiser and Daniel Lemire, "Validating UTF-8 In Less Than One
    Instruction Per Byte", Software: Practice and Experience 51(5), 2021.
 
-2. The stage 1 formulas (json/stage1.clv, json/minify.clv) (the escaped characters by subtraction in `escapes`, the inside of
+2. The stage 1 formulas (src/simd/stage1.clvr, src/write/minify.clvr) (the escaped characters by subtraction in `escapes`, the inside of
    strings by a prefix xor, the starts of tokens in `block`) and the two-table compaction
    behind `compressLanes` follow simdjson, src/generic/stage1/json_escape_scanner.h,
    json_string_scanner.h, json_scanner.h and the arm64 simd8::compress, release v5.1.1
@@ -38,10 +45,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-3. The serializer's double printing (json/write.clv) follows cleverlang std/floattext:
+3. The serializer's double printing (src/write/write.clvr) follows cleverlang std/floattext:
    `schubfach` is its ftSchubfach64 (Raffaello Giulietti, "The Schubfach way to render
    doubles", 2021), `digits8` its ftDigits8, and the table SCH_G its FT_G (regenerated here
-   by tools/gen_tables.py and checked equal). Eisel-Lemire (json/number.clv): Daniel Lemire,
+   by tools/gen_tables.py and checked equal). Eisel-Lemire (src/parse/number.clvr): Daniel Lemire,
    "Number Parsing at a Gigabyte per Second", Software: Practice and Experience 51(8), 2021.
 
 yyjson, serde_json, sonic-rs and simdjson are used as test references and benchmark
