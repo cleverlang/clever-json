@@ -1,3 +1,6 @@
+> **Moved:** This repository has moved to [`cleverlang/clever-libs/formats/json`](https://github.com/cleverlang/clever-libs/tree/main/formats/json) with full git history preserved.
+> Development, issues, and multi-platform FFI packages now live there.
+
 # clever-json
 
 ## Build from source
